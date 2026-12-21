@@ -29,9 +29,38 @@ constexpr char kCameraLabelText[] = "Camera toggle";
 Row rows[kMaxRows];
 int rowCount, cameraRow = -1;
 Binding live[kSlots];
-Binding edit[2];      // Unsaved binding of each player.
-Binding defaults[2];  // Keyboard and pad defaults.
-std::string iniPath;
+Binding edit[2];  // Unsaved binding of each player.
+std::string savePath;
+
+constexpr Binding kDefaultKey{7, 0, 0x3B};   // F1
+constexpr Binding kDefaultButton{1, 0, 18};  // Left stick click
+
+// A default binding that replaces the game's own.
+struct KeyDefault {
+  int slot, entry;
+  Binding binding;
+};
+
+constexpr int kLeftClick = 0, kMiddleClick = 2;
+
+constexpr KeyDefault kKeyDefaults[] = {
+    // Player 1 on WASD and the mouse.
+    {4, game::kEntrySwitch, {7, 0, 0x21}},             // F
+    {4, game::kEntryJump, {7, 0, 0x39}},               // Space
+    {4, game::kEntryAction, {4, 0, kLeftClick}},
+    {4, game::kEntryPreviousCharacter, {7, 0, 0x02}},  // 1
+    {4, game::kEntryNextCharacter, {7, 0, 0x03}},      // 2
+    // Player 1 on WASD without the mouse.
+    {5, game::kEntrySwitch, {7, 0, 0x21}},             // F
+    {5, game::kEntryJump, {7, 0, 0x39}},               // Space
+    {5, game::kEntryPreviousCharacter, {7, 0, 0x02}},  // 1
+    {5, game::kEntryNextCharacter, {7, 0, 0x03}},      // 2
+    // Player 2 on the arrow keys and the mouse.
+    {6, game::kEntryJump, {7, 0, 0x52}},               // Numpad 0
+    {6, game::kEntryAction, {4, 0, kLeftClick}},
+    {6, game::kEntryPreviousCharacter, {7, 0, 0x4F}},  // Numpad 1
+    {6, game::kEntryNextCharacter, {7, 0, 0x50}},      // Numpad 2
+};
 
 using InitFn = int64_t(__fastcall*)(int64_t);
 using CaptureFn = int(__fastcall*)(int64_t manager, int mask, int64_t mode, uint32_t* out);
@@ -41,6 +70,7 @@ using LoadFn = int64_t(__fastcall*)(int64_t manager, int64_t slot, uint32_t play
 using ApplyFn = int64_t(__fastcall*)(int64_t manager, int slot, int player);
 using HashFn = int64_t(__fastcall*)(int64_t manager);
 using RequiredFn = char(__fastcall*)(int64_t screen);
+using PollFn = int64_t(__fastcall*)(int64_t manager, int slot, uint32_t* out);
 
 template <class T>
 T& Field(uintptr_t base, int offset) {
@@ -50,7 +80,7 @@ T& Field(uintptr_t base, int offset) {
 uintptr_t Screen() { return game::Base() + game::kControlScreen; }
 bool IsKeyboard(int slot) { return slot >= game::kPadSlots && slot < kSlots; }
 bool ValidSlot(int slot) { return slot >= 0 && slot < kSlots; }
-const Binding& Default(int slot) { return defaults[IsKeyboard(slot) ? 0 : 1]; }
+const Binding& Default(int slot) { return IsKeyboard(slot) ? kDefaultKey : kDefaultButton; }
 
 uint32_t Raw(const Binding& b) {
   uint32_t raw;
@@ -65,27 +95,19 @@ Binding FromRaw(uint32_t raw) {
 }
 
 void Load() {
-  for (int slot = 0; slot < kSlots; ++slot) {
-    char key[16], value[64];
-    snprintf(key, sizeof(key), "Slot%d", slot);
-    GetPrivateProfileStringA("Bindings", key, "", value, sizeof(value), iniPath.c_str());
-    int kind, code;
-    if (sscanf(value, "%d,%d", &kind, &code) == 2 && kind >= 0 && kind < 256) {
-      live[slot].kind = static_cast<uint8_t>(kind);
-      live[slot].code = static_cast<int16_t>(code);
-    } else {
-      live[slot] = Default(slot);
-    }
-  }
+  for (int slot = 0; slot < kSlots; ++slot) live[slot] = Default(slot);
+  FILE* file = fopen(savePath.c_str(), "rb");
+  if (!file) return;
+  Binding saved[kSlots];
+  if (fread(saved, sizeof(saved), 1, file) == 1) memcpy(live, saved, sizeof(live));
+  fclose(file);
 }
 
 void Save() {
-  for (int slot = 0; slot < kSlots; ++slot) {
-    char key[16], value[64];
-    snprintf(key, sizeof(key), "Slot%d", slot);
-    snprintf(value, sizeof(value), "%d,%d", live[slot].kind, live[slot].code);
-    WritePrivateProfileStringA("Bindings", key, value, iniPath.c_str());
-  }
+  FILE* file = fopen(savePath.c_str(), "wb");
+  if (!file) return;
+  fwrite(live, sizeof(live), 1, file);
+  fclose(file);
 }
 
 // Adds the camera row after the game's last binding row.
@@ -105,7 +127,16 @@ void BuildRows() {
   rowCount -= 1;  // Leaves out the end marker.
 }
 
+// Writes the new defaults into the game's tables.
+void SetDefaults() {
+  for (const KeyDefault& d : kKeyDefaults) {
+    uintptr_t table = game::kKeyboardDefaults + game::kKeyboardDefaultsSize * (d.slot - game::kPadSlots);
+    game::At<Binding>(table + sizeof(Binding) * d.entry) = d.binding;
+  }
+}
+
 int64_t __fastcall OnInit(int64_t a1) {
+  SetDefaults();
   int64_t result = reinterpret_cast<InitFn>(game::Base() + game::kControlInit)(a1);
   game::At<const char*>(game::kControlLabels + 8 * kCameraLabel) = kCameraLabelText;
   Field<Row*>(Screen(), game::kScreenRows) = rows;
@@ -191,6 +222,32 @@ int64_t __fastcall OnApply(int64_t manager, int slot, int player) {
   return result;
 }
 
+// Reads a keyboard slot without the camera key.
+int64_t __fastcall OnPoll(int64_t manager, int slot, uint32_t* out) {
+  auto poll = reinterpret_cast<PollFn>(game::Base() + game::kKeyboardPoll);
+  uintptr_t devices = game::At<uintptr_t>(game::kDeviceManager);
+  uintptr_t keyboard = devices ? Field<uintptr_t>(devices, game::kKeyboardDevice) : 0;
+  if (!keyboard || !IsKeyboard(slot)) return poll(manager, slot, out);
+
+  // The game treats F1 and F2 as Start.
+  const Binding& camera = live[slot];
+  bool hide = camera.kind == 7 && camera.code >= 0 && camera.code < 256;
+  uint8_t* key = hide ? &Field<uint8_t>(keyboard, game::kKeyboardPressed + camera.code) : nullptr;
+  uint8_t pressed = key ? *key : 0;
+  if (key) *key = 0;
+
+  // A left click already confirms in menus.
+  auto& action = Field<Binding>(manager, game::kLiveMappings + game::kMappingSize * slot + 4 * game::kEntryAction);
+  Binding bound = action;
+  bool menu = Field<uint8_t>(manager, game::kInputMenuMode) != 0;
+  if (menu && action.kind == 4 && action.code == kLeftClick) action.code = kMiddleClick;
+
+  int64_t result = poll(manager, slot, out);
+  action = bound;
+  if (key) *key = pressed;
+  return result;
+}
+
 // Adds the camera bindings to the screen's checksum.
 int64_t __fastcall OnHash(int64_t manager) {
   auto result = static_cast<uint32_t>(reinterpret_cast<HashFn>(game::Base() + game::kMappingHash)(manager));
@@ -201,14 +258,13 @@ int64_t __fastcall OnHash(int64_t manager) {
 
 }  // namespace
 
-bool Install(const std::string& ini, int keyScancode, int padButton) {
-  iniPath = ini;
-  if (keyScancode > 0 && keyScancode < 256) defaults[0] = Binding{7, 0, static_cast<int16_t>(keyScancode)};
-  if (padButton >= 0) defaults[1] = Binding{1, 0, static_cast<int16_t>(padButton)};
+bool Install(const std::string& path) {
+  savePath = path;
   Load();
   BuildRows();
   uintptr_t base = game::Base();
   bool ok = hook::Call(base + game::kControlInitCall, base + game::kControlInit, reinterpret_cast<void*>(OnInit));
+  ok &= hook::Call(base + game::kKeyboardPollCall, base + game::kKeyboardPoll, reinterpret_cast<void*>(OnPoll));
   ok &= hook::Call(base + game::kBindingCaptureCall, base + game::kBindingCapture, reinterpret_cast<void*>(OnCapture));
   for (uintptr_t site : game::kBindingNameCalls)
     ok &= hook::Call(base + site, base + game::kBindingName, reinterpret_cast<void*>(OnName));
@@ -239,10 +295,10 @@ bool Down(int slot, const uint8_t* device) {
       return b.kind == 2 ? axis > 0.5f : axis < -0.5f;
     }
     case 4: {
-      uintptr_t reader = Field<uintptr_t>(devices, game::kDInputDevice);
-      if (!reader || b.code < 0 || b.code >= 128) return false;
-      int at = Field<uint8_t>(manager, game::kInputDInputButtons) ? 25 : 11;
-      return Field<uint8_t>(reader, at + b.code) != 0;
+      uintptr_t mouse = Field<uintptr_t>(devices, game::kMouseDevice);
+      if (!mouse || b.code < 0 || b.code >= 128) return false;
+      int at = Field<uint8_t>(manager, game::kInputMenuMode) ? 25 : 11;
+      return Field<uint8_t>(mouse, at + b.code) != 0;
     }
     case 7: {
       uintptr_t keyboard = Field<uintptr_t>(devices, game::kKeyboardDevice);
@@ -251,6 +307,18 @@ bool Down(int slot, const uint8_t* device) {
     }
   }
   return false;
+}
+
+int Key(int slot) {
+  if (!IsKeyboard(slot) || live[slot].kind != 7) return 0;
+  UINT code = live[slot].code;
+  if (code & 0x80) code = 0xE000 | (code & 0x7F);  // Marks an extended key.
+  return static_cast<int>(MapVirtualKeyA(code, MAPVK_VSC_TO_VK_EX));
+}
+
+int Button(int slot) {
+  const Binding& b = ValidSlot(slot) ? live[slot] : kDefaultButton;
+  return b.kind == 1 ? b.code : -1;
 }
 
 }  // namespace keybinds

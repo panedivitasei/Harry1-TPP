@@ -4,7 +4,7 @@ namespace orbit {
 
 struct Settings {
   bool orbit = true;          // Enables the orbit camera.
-  bool startEnabled = false;  // Starts the game with the orbit on.
+  bool startEnabled = true;   // Starts the game with the orbit on.
   float distance = 2.5f;      // Distance from the character in world units.
   bool collision = true;
   bool mouseLook = true;

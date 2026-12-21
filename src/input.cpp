@@ -20,8 +20,6 @@
 namespace input {
 namespace {
 
-int toggleKey;
-WORD togglePad;
 bool toggleHeld[2];
 
 // The cursor is updated from the game's message loop.
@@ -30,16 +28,21 @@ using ClipCursorFn = BOOL(WINAPI*)(const RECT*);
 PeekMessageFn gamePeekMessage;
 ClipCursorFn gameClipCursor;
 volatile bool wantCapture;            // Set by the game thread during mouse look.
+volatile DWORD lastCapture;           // Time of the last mouse look.
 volatile DWORD lastGameplay;          // Time of the last frame of play.
 constexpr DWORD kGameplayHold = 150;  // Milliseconds before the cursor returns.
+constexpr DWORD kMenuSettle = 500;    // Milliseconds before a new menu follows the mouse.
+constexpr float kMouseStill = 0.25f;  // Seconds before the game treats the mouse as still.
+bool menuWasSelected;                 // Set if the last frame ended with a selected option.
 bool hidden;                          // Set while the cursor is hidden.
 bool captured;
 DWORD lastClip;
 
 BOOL WINAPI OnPeekMessage(LPMSG msg, HWND window, UINT first, UINT last, UINT remove) {
   DWORD now = GetTickCount();
-  bool on = wantCapture;
-  bool hide = on || (lastGameplay && now - lastGameplay < kGameplayHold && GameWindow());
+  HWND front = GameWindow();
+  bool on = front && wantCapture && now - lastCapture < kGameplayHold;
+  bool hide = on || (front && lastGameplay && now - lastGameplay < kGameplayHold);
   if (hide != hidden) {
     if (hide) while (ShowCursor(FALSE) >= 0) {}
     else while (ShowCursor(TRUE) < 0) {}
@@ -51,9 +54,8 @@ BOOL WINAPI OnPeekMessage(LPMSG msg, HWND window, UINT first, UINT last, UINT re
   }
   if (on && now - lastClip >= 16) {  // Pins the cursor to the middle of the window.
     lastClip = now;
-    HWND front = GetForegroundWindow();
     RECT r;
-    if (front && GetClientRect(front, &r)) {
+    if (GetClientRect(front, &r)) {
       POINT centre{(r.right - r.left) / 2, (r.bottom - r.top) / 2};
       ClientToScreen(front, &centre);
       RECT pin{centre.x, centre.y, centre.x + 1, centre.y + 1};
@@ -67,6 +69,12 @@ BOOL WINAPI OnPeekMessage(LPMSG msg, HWND window, UINT first, UINT last, UINT re
 BOOL WINAPI OnClipCursor(const RECT* rect) {
   if (captured) return TRUE;
   return gameClipCursor(rect);
+}
+
+// Stops a door menu's second reset from repeating the hover sound.
+void __fastcall OnDoorMenuReset() {
+  reinterpret_cast<void(__fastcall*)()>(game::Base() + game::kMenuReset)();
+  game::At<uint8_t>(game::kMenuWasSelected) = menuWasSelected;
 }
 
 // The mod reads the mouse through its own DirectInput device.
@@ -201,28 +209,35 @@ uint8_t* DeviceForSlot(int slot) {
   return reinterpret_cast<uint8_t*>(device);
 }
 
-// Maps an XInput button to its index in a device object.
-int ButtonCode(WORD mask) {
-  switch (mask) {
-    case XINPUT_GAMEPAD_A: return 0;
-    case XINPUT_GAMEPAD_B: return 1;
-    case XINPUT_GAMEPAD_X: return 2;
-    case XINPUT_GAMEPAD_Y: return 3;
-    case XINPUT_GAMEPAD_DPAD_LEFT: return 8;
-    case XINPUT_GAMEPAD_DPAD_RIGHT: return 9;
-    case XINPUT_GAMEPAD_DPAD_UP: return 10;
-    case XINPUT_GAMEPAD_DPAD_DOWN: return 11;
-    case XINPUT_GAMEPAD_START: return 12;
-    case XINPUT_GAMEPAD_BACK: return 13;
-    case XINPUT_GAMEPAD_LEFT_SHOULDER: return 14;
-    case XINPUT_GAMEPAD_RIGHT_SHOULDER: return 15;
-    case XINPUT_GAMEPAD_LEFT_THUMB: return 18;
-    case XINPUT_GAMEPAD_RIGHT_THUMB: return 19;
+namespace {
+
+// Converts a device button index to an XInput button.
+WORD ButtonMask(int code) {
+  switch (code) {
+    case 0: return XINPUT_GAMEPAD_A;
+    case 1: return XINPUT_GAMEPAD_B;
+    case 2: return XINPUT_GAMEPAD_X;
+    case 3: return XINPUT_GAMEPAD_Y;
+    case 8: return XINPUT_GAMEPAD_DPAD_LEFT;
+    case 9: return XINPUT_GAMEPAD_DPAD_RIGHT;
+    case 10: return XINPUT_GAMEPAD_DPAD_UP;
+    case 11: return XINPUT_GAMEPAD_DPAD_DOWN;
+    case 12: return XINPUT_GAMEPAD_START;
+    case 13: return XINPUT_GAMEPAD_BACK;
+    case 14: return XINPUT_GAMEPAD_LEFT_SHOULDER;
+    case 15: return XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    case 18: return XINPUT_GAMEPAD_LEFT_THUMB;
+    case 19: return XINPUT_GAMEPAD_RIGHT_THUMB;
   }
-  return -1;
+  return 0;
 }
 
-namespace {
+// Finds the device slot of an XInput pad.
+int PadSlot(int pad) {
+  for (int slot = 0; slot < game::kPadSlots; ++slot)
+    if (XInputSlot(DeviceForSlot(slot)) == pad) return slot;
+  return -1;
+}
 
 void Deadzone(float& x, float& y, float deadzone) {
   float length = std::sqrt(x * x + y * y);
@@ -236,7 +251,7 @@ void Deadzone(float& x, float& y, float deadzone) {
 }
 
 // Finds the last used pad that belongs to no player.
-bool SparePad(XINPUT_STATE& out, int skipA, int skipB) {
+int SparePad(XINPUT_STATE& out, int skipA, int skipB) {
   static DWORD active = XUSER_MAX_COUNT;
   static DWORD packets[XUSER_MAX_COUNT];
   static bool connected[XUSER_MAX_COUNT];
@@ -268,18 +283,18 @@ bool SparePad(XINPUT_STATE& out, int skipA, int skipB) {
                 abs(g.sThumbRY) > XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
     if (busy) active = i;
   }
-  if (active == XUSER_MAX_COUNT) return false;
-  return XInputGetState(active, &out) == ERROR_SUCCESS;
+  if (active == XUSER_MAX_COUNT || XInputGetState(active, &out) != ERROR_SUCCESS) return -1;
+  return static_cast<int>(active);
 }
 
 }  // namespace
 
-void Install(HMODULE game, int key, WORD pad) {
-  toggleKey = key;
-  togglePad = pad;
+void Install(HMODULE game) {
   hook::Import(game, "user32.dll", "PeekMessageW", OnPeekMessage, gamePeekMessage);
   hook::Import(game, "user32.dll", "ClipCursor", OnClipCursor, gameClipCursor);
   if (!gameClipCursor) gameClipCursor = ClipCursor;
+  uintptr_t base = game::Base();
+  hook::Call(base + game::kDoorMenuResetCall, base + game::kMenuReset, reinterpret_cast<void*>(OnDoorMenuReset));
 }
 
 void SetDirectInput(void* (*resolve)()) { resolveDirectInput = resolve; }
@@ -291,8 +306,22 @@ HWND GameWindow() {
   return front;
 }
 
+bool MenuOpen() {
+  uintptr_t manager = game::At<uintptr_t>(game::kInputManager);
+  return manager && *reinterpret_cast<const uint8_t*>(manager + game::kInputMenuMode) != 0;
+}
+
 void BeginFrame() {
   TakeMouse(frameMouseX, frameMouseY);
+  // Keeps leftover mouse look from deselecting a new menu's option.
+  if (MenuOpen() && GetTickCount() - lastCapture < kMenuSettle) {
+    float& idle = *reinterpret_cast<float*>(game::At<uintptr_t>(game::kInputManager) + game::kInputMouseIdle);
+    idle = std::max(idle, kMouseStill);
+    game::At<uint8_t>(game::kMenuSelected) = 1;
+  }
+  // The game skips this update while a door menu closes.
+  menuWasSelected = game::At<uint8_t>(game::kMenuSelected) != 0;
+  game::At<uint8_t>(game::kMenuWasSelected) = menuWasSelected;
   // Gives player 2 the mouse when only player 1 is on a pad.
   bool second = game::At<uint8_t*>(game::kPlayers + 8) != nullptr;
   mouseOwner = second && IsPad(Device(0)) && !IsPad(Device(1)) ? 1 : 0;
@@ -308,7 +337,7 @@ void Look(int player, float& stickX, float& stickY, float& mouseX, float& mouseY
   }
   if (player == 0) {
     XINPUT_STATE state{};
-    if (SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1)))) {
+    if (SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1))) >= 0) {
       float x = state.Gamepad.sThumbRX / 32767.0f, y = state.Gamepad.sThumbRY / 32767.0f;
       Deadzone(x, y, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE / 32767.0f);
       stickX += x;
@@ -327,12 +356,18 @@ bool TogglePressed(int player) {
   if (GameWindow()) {
     int slot = Slot(player);
     if (keybinds::Down(slot, DeviceForSlot(slot))) down = true;
-    if (player == mouseOwner && toggleKey && (GetAsyncKeyState(toggleKey) & 0x8000)) down = true;
-    if (player == 0 && togglePad) {
+    if (player == mouseOwner) {
+      int key = keybinds::Key(slot >= game::kPadSlots ? slot : game::kPadSlots + 2 * player);
+      if (key && (GetAsyncKeyState(key) & 0x8000)) down = true;
+    }
+    if (player == 0) {
       XINPUT_STATE state{};
-      if (SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1))) &&
-          (state.Gamepad.wButtons & togglePad) == togglePad)
-        down = true;
+      int pad = SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1)));
+      if (pad >= 0) {
+        int spare = PadSlot(pad);
+        WORD button = ButtonMask(keybinds::Button(spare));
+        if (button ? (state.Gamepad.wButtons & button) != 0 : keybinds::Down(spare, DeviceForSlot(spare))) down = true;
+      }
     }
   }
   bool pressed = down && !toggleHeld[player];
@@ -340,7 +375,10 @@ bool TogglePressed(int player) {
   return pressed;
 }
 
-void Capture(bool on) { wantCapture = on && GameWindow() != nullptr; }
+void Capture(bool on) {
+  if (on) lastCapture = GetTickCount();
+  wantCapture = on;
+}
 
 void Gameplay() { lastGameplay = GetTickCount(); }
 

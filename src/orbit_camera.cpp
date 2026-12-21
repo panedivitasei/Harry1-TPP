@@ -92,6 +92,20 @@ int MainPlayer() { return Human(1) && !Human(0) ? 1 : 0; }
 // Decides whether the split must stay on.
 bool KeepSplit() { return settings.keepSplit && Human(0) && Human(1) && !cutscene::Playing(); }
 
+// Checks for the bulletin board in the hub.
+bool ViewingBoard() {
+  auto world = game::At<const uint8_t*>(game::kWorld);
+  auto shop = world ? *reinterpret_cast<const uint8_t* const*>(world + game::kWorldShop) : nullptr;
+  if (!shop) return false;
+  auto current = *reinterpret_cast<const uintptr_t*>(shop + game::kShopCurrent);
+  return current && current == *reinterpret_cast<const uintptr_t*>(shop + game::kShopLevelSelect);
+}
+
+// Checks whether the game is framing a hub display.
+bool ViewingDisplay(const uint8_t* camera) {
+  return camera[game::kCameraMode] == game::kCameraModeDisplay || ViewingBoard();
+}
+
 // Pulls the camera in front of walls.
 void KeepOutOfWalls(View& view, const float* from, float* p) {
   float ray[3] = {p[0] - from[0], p[1] - from[1], p[2] - from[2]};
@@ -185,7 +199,7 @@ bool Drive(int player, int role, uint8_t* camera, uint8_t* character, bool want,
   }
   if (view.clearDistance <= 0.0f) view.clearDistance = settings.distance;
 
-  if (want) {
+  if (want && !input::MenuOpen()) {
     float x, y, mouseX, mouseY;
     input::Look(player, x, y, mouseX, mouseY);
     float counts = settings.mouseLook ? kRadiansPerCount * settings.mouseSensitivity : 0.0f;
@@ -245,7 +259,7 @@ void UpdateFrame() {
   }
   input::BeginFrame();
   input::Capture(settings.mouseLook && mouseWanted);
-  if (settings.hideCursor) input::Gameplay();
+  if (settings.hideCursor && !input::MenuOpen()) input::Gameplay();
   mouseWanted = false;
   for (int player = 0; player < 2; ++player)
     if (input::TogglePressed(player)) orbits[player].enabled = !orbits[player].enabled;
@@ -260,7 +274,8 @@ void UpdateFrame() {
   idle.views[0].blend = 0.0f;
   if (idle.views[1].blend <= 0.0f) idle.active = false;
   // Two players on one screen keep the game's camera.
-  bool want = settings.orbit && orbits[main].enabled && !cut && !SplitScreen() && !(Human(0) && Human(1));
+  bool want = settings.orbit && orbits[main].enabled && !cut && !ViewingDisplay(camera) && !SplitScreen() &&
+              !(Human(0) && Human(1));
   if (!Drive(main, 0, camera, character, want, cut)) return;
 
   auto nuCamera = game::At<float*>(game::kNuCamera);

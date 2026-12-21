@@ -19,6 +19,14 @@ constexpr int kCameraMatrix = 0xB8;           // Row-major world matrix.
 constexpr int kCameraPosition = 0x11C;        // float[3]
 constexpr int kCameraTarget = 0x134;          // float[3] look-at point
 constexpr int kCameraYaw = 0x214;             // 65536 units per turn
+constexpr int kCameraMode = 0x22C;            // byte
+constexpr uint8_t kCameraModeDisplay = 7;     // Frames a hub display such as the film screen.
+
+// The hub keeps its displays in one shop object.
+constexpr uintptr_t kWorld = 0x1420130;  // World*
+constexpr int kWorldShop = 28200;        // Shop*
+constexpr int kShopCurrent = 16;         // display on the screen
+constexpr int kShopLevelSelect = 80;     // bulletin board display
 
 // The game object holds the viewports.
 constexpr uintptr_t kGameObject = 0x1449D30;
@@ -72,7 +80,8 @@ constexpr uintptr_t kDeviceManager = 0x1438640;  // DeviceManager*
 constexpr int kDeviceList = 40;                  // Device*[4]
 constexpr int kDeviceDefault = 88;               // Device* used instead of slot 0
 constexpr int kKeyboardDevice = 16;              // Keyboard* with key states at +8
-constexpr int kDInputDevice = 24;                // DirectInput pad reader
+constexpr int kKeyboardPressed = 520;            // byte[256] keys pressed this frame
+constexpr int kMouseDevice = 24;                 // Mouse*
 
 // Fields of a device object.
 constexpr int kDeviceTypeSlot = 1;  // Virtual function that returns 1 for an XInput pad.
@@ -89,8 +98,27 @@ constexpr int kMappingEntries = 21;
 constexpr int kMappingSize = 92;
 constexpr int kLiveMappings = 8;           // + kMappingSize * slot
 constexpr int kEditMappings = 744;         // + kMappingSize * player
+constexpr int kInputMouseIdle = 2944;      // float seconds since the mouse moved
 constexpr int kInputPrimaryPlayer = 2959;  // char player on the first keyboard
-constexpr int kInputDInputButtons = 2960;  // char flag for DirectInput buttons at +25
+constexpr int kInputMenuMode = 2960;       // byte flag for an open menu
+
+constexpr uintptr_t kMenuSelected = 0x138D9FB;  // byte flag for a selected menu option
+constexpr uintptr_t kMenuWasSelected = 0x138DA5C;  // the same flag from the last frame
+constexpr uintptr_t kMenuReset = 0x430360;
+constexpr uintptr_t kDoorMenuResetCall = 0x21253A;
+
+// Entries of a key mapping.
+constexpr int kEntrySwitch = 4;
+constexpr int kEntryJump = 6;
+constexpr int kEntryAction = 7;
+constexpr int kEntryPreviousCharacter = 10;
+constexpr int kEntryNextCharacter = 11;
+
+// The game keeps a table of default bindings for each keyboard slot.
+constexpr uintptr_t kKeyboardDefaults = 0x13F4670;  // + kKeyboardDefaultsSize * (slot - 4)
+constexpr int kKeyboardDefaultsSize = 96;
+constexpr uintptr_t kKeyboardPoll = 0x537960;  // (manager, slot, out)
+constexpr uintptr_t kKeyboardPollCall = 0x52ED3F;
 
 // Fields of the Control Setup screen.
 constexpr uintptr_t kControlScreen = 0x13F47F0;

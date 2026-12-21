@@ -6,8 +6,8 @@
 
 namespace input {
 
-// Installs the cursor hooks and the default toggle buttons.
-void Install(HMODULE game, int toggleKey, WORD togglePad);
+// Installs the cursor hooks.
+void Install(HMODULE game);
 
 // Sets the function that finds DirectInput8Create.
 void SetDirectInput(void* (*resolve)());
@@ -19,8 +19,8 @@ HWND GameWindow();
 int Slot(int player);
 uint8_t* DeviceForSlot(int slot);
 
-// Returns the device button index of an XInput button.
-int ButtonCode(WORD mask);
+// Checks whether a menu is open.
+bool MenuOpen();
 
 // Reads the mouse for this frame.
 void BeginFrame();
