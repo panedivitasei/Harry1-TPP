@@ -1,0 +1,29 @@
+#pragma once
+
+namespace orbit {
+
+struct Settings {
+  bool orbit = true;          // Enables the orbit camera.
+  bool startEnabled = false;  // Starts the game with the orbit on.
+  float distance = 2.5f;      // Distance from the character in world units.
+  bool collision = true;
+  bool mouseLook = true;
+  bool hideCursor = true;  // Hides the cursor during play.
+  float mouseSensitivity = 1.0f;
+  float gamepadSensitivity = 1.0f;
+  bool invertY = false;
+  float ease = 0.6f;  // Blend time in seconds.
+  bool skipCutscenes = true;
+  bool depthOfField = false;  // Allows the game's depth of field.
+  bool alwaysSplit = false;   // Stops a dynamic split from merging.
+  int splitMode = 1;          // 0 dynamic, 1 side by side, 2 top and bottom
+  bool keepSplit = true;      // Stops the game from turning split-screen off.
+};
+
+// Installs the camera hooks with a callback for each frame.
+bool Install(const Settings& settings, void (*tick)());
+
+// Replaces the current settings.
+void Reload(const Settings& settings);
+
+}  // namespace orbit

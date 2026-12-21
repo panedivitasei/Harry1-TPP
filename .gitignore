@@ -1,0 +1,12 @@
+# Build output
+build/
+dist/
+
+# IDA databases
+re/
+*.i64
+*.idb
+
+# Editor files
+.vs/
+.vscode/
