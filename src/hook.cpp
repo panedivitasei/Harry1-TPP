@@ -73,6 +73,13 @@ bool Call(uintptr_t site, uintptr_t expected, void* detour) {
   return true;
 }
 
+bool Pointer(uintptr_t slot, uintptr_t expected, void* detour) {
+  auto at = reinterpret_cast<void**>(slot);
+  if (reinterpret_cast<uintptr_t>(*at) != expected) return false;
+  Exchange(at, detour);
+  return true;
+}
+
 void* Vtable(void* object, int index, void* detour) {
   void** table = *static_cast<void***>(object);
   return Exchange(&table[index], detour);

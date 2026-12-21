@@ -107,6 +107,18 @@ constexpr uintptr_t kMenuWasSelected = 0x138DA5C;  // the same flag from the las
 constexpr uintptr_t kMenuReset = 0x430360;
 constexpr uintptr_t kDoorMenuResetCall = 0x21253A;
 
+// The options menu adds its rows every frame.
+constexpr uintptr_t kMenuAddRow = 0x2DB70;  // (menu, text)
+constexpr int kMenuSelectedRow = 52;        // int
+constexpr int kMenuLeft = 92;               // int flag for a left press
+constexpr int kMenuRight = 96;              // int flag for a right press
+constexpr int kMenuRowsDrawn = 144;         // int rows added this frame
+constexpr uintptr_t kOptionsControlRowCall = 0x2412B4;
+constexpr uintptr_t kOptionsInput = 0x23F780;       // (menu)
+constexpr uintptr_t kOptionsInputSlot = 0x1063898;  // The options entry in the game's menu table.
+constexpr uintptr_t kOptionsDefaults = 0x2ECEF0;    // (settings)
+constexpr uintptr_t kOptionsDefaultsCall = 0x283212;
+
 // Entries of a key mapping.
 constexpr int kEntrySwitch = 4;
 constexpr int kEntryJump = 6;

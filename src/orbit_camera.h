@@ -23,6 +23,9 @@ struct Settings {
 // Installs the camera hooks with a callback for each frame.
 bool Install(const Settings& settings, void (*tick)());
 
+// Returns the current settings.
+const Settings& Current();
+
 // Replaces the current settings.
 void Reload(const Settings& settings);
 

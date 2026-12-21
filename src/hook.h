@@ -12,6 +12,9 @@ bool Patch(uintptr_t address, std::initializer_list<BYTE> expected, std::initial
 // Redirects the call at `site` to the detour.
 bool Call(uintptr_t site, uintptr_t expected, void* detour);
 
+// Replaces a stored function pointer that matches `expected`.
+bool Pointer(uintptr_t slot, uintptr_t expected, void* detour);
+
 // Replaces a vtable entry.
 void* Vtable(void* object, int index, void* detour);
 

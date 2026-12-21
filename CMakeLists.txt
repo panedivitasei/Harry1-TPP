@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LH1-TPP CXX)
+project(LHP1-TPP CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "LEGO Harry Potter Collection is a 64-bit game, configure with -A x64")
@@ -11,6 +11,7 @@ add_library(dinput8 SHARED
   src/atlas.cpp
   src/input.cpp
   src/keybinds.cpp
+  src/options.cpp
   src/cutscene.cpp
   src/orbit_camera.cpp
   src/dinput8.def)

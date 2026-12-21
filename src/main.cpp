@@ -10,6 +10,7 @@
 #include "game.h"
 #include "input.h"
 #include "keybinds.h"
+#include "options.h"
 #include "orbit_camera.h"
 
 namespace {
@@ -24,6 +25,11 @@ std::string Text(const char* section, const char* key, const char* fallback) {
   char value[256];
   GetPrivateProfileStringA(section, key, fallback, value, sizeof(value), iniPath.c_str());
   return value;
+}
+
+// Saves a camera setting to the ini.
+void SaveSetting(const char* key, int value) {
+  WritePrivateProfileStringA("Camera", key, std::to_string(value).c_str(), iniPath.c_str());
 }
 
 FARPROC SystemDirectInput() {
@@ -81,6 +87,7 @@ void Install() {
 
   orbit::Settings s = ReadSettings();
   if (s.orbit || s.skipCutscenes) orbit::Install(s, PollIni);
+  if (s.orbit) options::Install(SaveSetting);
 }
 
 }  // namespace

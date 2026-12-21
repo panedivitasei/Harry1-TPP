@@ -354,6 +354,8 @@ void __fastcall OnSplitDistance(uint8_t* viewports, float* dt, void* players) {
 
 }  // namespace
 
+const Settings& Current() { return settings; }
+
 void Reload(const Settings& s) {
   if (s.depthOfField && !settings.depthOfField) game::At<int>(game::kDofDisable) = 0;
   settings = s;
