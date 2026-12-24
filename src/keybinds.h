@@ -25,9 +25,6 @@ bool Down(Action action, int slot, const uint8_t* device);
 // Returns the virtual-key code of a keyboard's binding.
 int Key(Action action, int slot);
 
-// Returns the device button index of a pad's binding.
-int Button(Action action, int slot);
-
 // Buttons and left stick of a device slot.
 struct Buttons {
   uint32_t held = 0;

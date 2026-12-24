@@ -79,12 +79,12 @@ constexpr int kPadSlots = 4;                    // Higher slots are keyboards.
 constexpr uintptr_t kDeviceManager = 0x1438640;  // DeviceManager*
 constexpr int kDeviceList = 40;                  // Device*[4]
 constexpr int kDeviceDefault = 88;               // Device* used instead of slot 0
+constexpr int kDeviceRescan = 176;               // byte flag for finding controllers again
 constexpr int kKeyboardDevice = 16;              // Keyboard* with key states at +8
 constexpr int kKeyboardPressed = 520;            // byte[256] keys pressed this frame
 constexpr int kMouseDevice = 24;                 // Mouse*
 
 // Fields of a device object.
-constexpr int kDeviceTypeSlot = 1;  // Virtual function that returns 1 for an XInput pad.
 constexpr int kDeviceRightX = 20;   // float from -1 to 1
 constexpr int kDeviceRightY = 24;
 constexpr int kDeviceLeftTrigger = 28;  // float from 0 to 1
@@ -92,7 +92,6 @@ constexpr int kDeviceRightTrigger = 32;
 constexpr int kDeviceButtons = 60;      // One byte per button.
 constexpr int kDeviceConnected = 764;   // byte
 constexpr int kDeviceAxes = 772;        // float[]
-constexpr int kDeviceXInputSlot = 824;  // int
 
 // The input manager stores the key bindings of each slot.
 constexpr uintptr_t kInputManager = 0x1419610;  // InputManager*
@@ -101,6 +100,7 @@ constexpr int kMappingSize = 92;
 constexpr int kLiveMappings = 8;           // + kMappingSize * slot
 constexpr int kEditMappings = 744;         // + kMappingSize * player
 constexpr int kInputMouseIdle = 2944;      // float seconds since the mouse moved
+constexpr int kInputSlots = 2948;          // int16[2] device slot of each edit mapping
 constexpr int kInputPrimaryPlayer = 2959;  // char player on the first keyboard
 constexpr int kInputMenuMode = 2960;       // byte flag for an open menu
 
@@ -108,6 +108,11 @@ constexpr uintptr_t kMenuSelected = 0x138D9FB;  // byte flag for a selected menu
 constexpr uintptr_t kMenuWasSelected = 0x138DA5C;  // the same flag from the last frame
 constexpr uintptr_t kMenuReset = 0x430360;
 constexpr uintptr_t kDoorMenuResetCall = 0x21253A;
+
+// The hub's displays share one set of inputs.
+constexpr uintptr_t kDisplayInput = 0x1CC500;      // (displays)
+constexpr uintptr_t kDisplayInputCall = 0x1CC3BC;
+constexpr int kDisplayUseMouse = 436;  // byte flag that pulls the pointer to the mouse
 
 // The options menu adds its rows every frame.
 constexpr uintptr_t kMenuAddRow = 0x2DB70;  // (menu, text)
@@ -160,6 +165,7 @@ constexpr int kScreenState = 3632;  // 0 browsing, 1 capturing a binding
 constexpr int kScreenDelay = 3636;
 constexpr int kScreenDelayReset = 3640;
 constexpr int kScreenSlots = 3684;               // int16[2] device slot of each player
+constexpr int kScreenFirstSlots = 3688;          // int16[2] the same slots when the screen opened
 constexpr int kScreenPlayer = 3697;              // char selected player
 constexpr int kScreenWarning = 3705;             // byte flag for a missing binding
 constexpr uintptr_t kControlRows = 0x13F56C0;    // The game's own rows.
@@ -168,6 +174,12 @@ constexpr uintptr_t kControlInit = 0x52E580;     // Sets up the labels and rows.
 constexpr uintptr_t kControlInitCall = 0x2A62C3;
 constexpr uintptr_t kBindingCapture = 0x5417C0;  // (manager, slot mask, mode, out) -> slot or -1
 constexpr uintptr_t kBindingCaptureCall = 0x533FA3;
+constexpr uintptr_t kDevicePickCall = 0x533E53;   // Another capture call for picking a device.
+constexpr uintptr_t kScreenLoad = 0x4DC4E0;       // (screen, slot, player)
+constexpr uintptr_t kPrimaryKeyboard = 0x5578D0;  // (manager, slot of player 1, slot of player 2)
+constexpr uintptr_t kMouseToggleCall = 0x534353;
+constexpr uintptr_t kJoin = 0x4E2660;  // (manager, player, title screen, slot out, slot mask)
+constexpr uintptr_t kJoinCall = 0x5A776;
 constexpr uintptr_t kBindingName = 0x4E4390;  // (manager, slot, entry, out, player, parenthesised)
 constexpr uintptr_t kBindingNameCalls[] = {0x53DCFA, 0x53DE0F};
 constexpr uintptr_t kMappingDefaults = 0x4A7B10;  // (dst, defaults, flag)

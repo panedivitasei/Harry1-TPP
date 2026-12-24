@@ -21,6 +21,7 @@ struct Settings {
   bool alwaysSplit = false;   // Stops a dynamic split from merging.
   int splitMode = 1;          // 0 dynamic, 1 side by side, 2 top and bottom
   bool keepSplit = true;      // Stops the game from turning split-screen off.
+  bool splitFreecam = false;  // Allows the freecam in split-screen.
 };
 
 // Installs the camera hooks with a callback for each frame.

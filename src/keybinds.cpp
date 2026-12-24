@@ -9,6 +9,7 @@
 
 #include "game.h"
 #include "hook.h"
+#include "input.h"
 
 namespace keybinds {
 namespace {
@@ -36,7 +37,6 @@ uint32_t kept[kSlots];      // Buttons held since a slot stopped.
 std::string savePath;
 
 constexpr Binding kDefaultKeys[kActions] = {{7, 0, 0x3B}, {7, 0, 0x3D}};  // F1 and F3
-constexpr Binding kSecondFreecam{7, 0, 0x3E};                            // F4 for player 2
 constexpr Binding kDefaultButtons[kActions] = {{1, 0, 18}, {1, 0, 19}};    // Left and right stick click
 
 // A default binding that replaces the game's own.
@@ -45,7 +45,7 @@ struct KeyDefault {
   Binding binding;
 };
 
-constexpr int kSecondKeyboard = 6;  // First keyboard slot of player 2.
+constexpr int kSecondKeyboard = 6;  // Keyboard slot of player 2 with the mouse.
 constexpr int kLeftClick = 0, kMiddleClick = 2;
 
 constexpr KeyDefault kKeyDefaults[] = {
@@ -60,11 +60,6 @@ constexpr KeyDefault kKeyDefaults[] = {
     {5, game::kEntryJump, {7, 0, 0x39}},               // Space
     {5, game::kEntryPreviousCharacter, {7, 0, 0x02}},  // 1
     {5, game::kEntryNextCharacter, {7, 0, 0x03}},      // 2
-    // Player 2 on the arrow keys and the mouse.
-    {6, game::kEntryJump, {7, 0, 0x52}},               // Numpad 0
-    {6, game::kEntryAction, {4, 0, kLeftClick}},
-    {6, game::kEntryPreviousCharacter, {7, 0, 0x4F}},  // Numpad 1
-    {6, game::kEntryNextCharacter, {7, 0, 0x50}},      // Numpad 2
 };
 
 using InitFn = int64_t(__fastcall*)(int64_t);
@@ -76,6 +71,9 @@ using ApplyFn = int64_t(__fastcall*)(int64_t manager, int slot, int player);
 using HashFn = int64_t(__fastcall*)(int64_t manager);
 using RequiredFn = char(__fastcall*)(int64_t screen);
 using PollFn = int64_t(__fastcall*)(int64_t manager, int slot, uint32_t* out);
+using ScreenLoadFn = int64_t(__fastcall*)(int64_t screen, int slot, int player);
+using PrimaryFn = char(__fastcall*)(int64_t manager, int first, int second);
+using JoinFn = int64_t(__fastcall*)(int64_t manager, int player, char title, int* out, uint32_t mask);
 using InputFn = int64_t(__fastcall*)(int64_t manager, int slot, uint8_t* out);
 
 template <class T>
@@ -87,7 +85,6 @@ uintptr_t Screen() { return game::Base() + game::kControlScreen; }
 bool IsKeyboard(int slot) { return slot >= game::kPadSlots && slot < kSlots; }
 bool ValidSlot(int slot) { return slot >= 0 && slot < kSlots; }
 const Binding& Default(int action, int slot) {
-  if (action == kFreecam && slot >= kSecondKeyboard) return kSecondFreecam;
   return IsKeyboard(slot) ? kDefaultKeys[action] : kDefaultButtons[action];
 }
 
@@ -151,6 +148,79 @@ void SetDefaults() {
     uintptr_t table = game::kKeyboardDefaults + game::kKeyboardDefaultsSize * (d.slot - game::kPadSlots);
     game::At<Binding>(table + sizeof(Binding) * d.entry) = d.binding;
   }
+  // Player 2 gets the keys of player 1.
+  for (int i = 0; i < 2; ++i) {
+    uintptr_t table = game::kKeyboardDefaults + game::kKeyboardDefaultsSize * i;
+    memcpy(&game::At<Binding>(table + 2 * game::kKeyboardDefaultsSize), &game::At<Binding>(table),
+           sizeof(Binding) * game::kMappingEntries);
+  }
+}
+
+int16_t* ScreenSlots() { return &Field<int16_t>(Screen(), game::kScreenSlots); }
+
+// Takes the device away from a player on the screen.
+void ClearDevice(int64_t manager, int player) {
+  ScreenSlots()[player] = -1;
+  Field<int16_t>(manager, game::kInputSlots + 2 * player) = -1;
+  memset(&Field<Binding>(manager, game::kEditMappings + game::kMappingSize * player), 0,
+         sizeof(Binding) * game::kMappingEntries);
+  for (auto& bindings : edit) bindings[player] = Binding{};
+}
+
+// Checks whether a slot shares the keyboard with the player who had it first.
+bool Muted(int slot) {
+  if (!IsKeyboard(slot)) return false;
+  int first = input::Slot(0), second = input::Slot(1);
+  if (!IsKeyboard(first) || !IsKeyboard(second)) return false;
+  return slot == ((first & 1) && !(second & 1) ? first : second);
+}
+
+// Moves the keyboard to the player who picks it.
+int __fastcall OnDevicePick(int64_t manager, int mask, int64_t mode, uint32_t* out) {
+  int result = reinterpret_cast<CaptureFn>(game::Base() + game::kBindingCapture)(manager, mask, mode, out);
+  int player = Field<int8_t>(Screen(), game::kScreenPlayer);
+  if (!IsKeyboard(result) || player < 0 || player > 1) return result;
+  int16_t* slots = ScreenSlots();
+  int other = 1 - player, old = slots[player];
+  if (IsKeyboard(old) && !IsKeyboard(slots[other])) return result;
+  if (IsKeyboard(slots[other])) {
+    uint8_t* device = input::DeviceForSlot(old);
+    if (device && device[game::kDeviceConnected]) {
+      slots[other] = static_cast<int16_t>(old);
+      reinterpret_cast<ScreenLoadFn>(game::Base() + game::kScreenLoad)(Screen(), old, other);
+    } else {
+      ClearDevice(manager, other);
+    }
+  }
+  Field<int8_t>(manager, game::kInputPrimaryPlayer) = static_cast<int8_t>(player);
+  return result;
+}
+
+// Lets player 2 turn the mouse back on.
+char __fastcall OnMouseToggle(int64_t manager, int first, int second) {
+  if (!IsKeyboard(first) && second == kSecondKeyboard + 1 &&
+      Field<int8_t>(manager, game::kInputPrimaryPlayer) != 1) {
+    second = kSecondKeyboard;
+    ScreenSlots()[1] = kSecondKeyboard;
+    reinterpret_cast<ScreenLoadFn>(game::Base() + game::kScreenLoad)(Screen(), second, 1);
+  }
+  return reinterpret_cast<PrimaryFn>(game::Base() + game::kPrimaryKeyboard)(manager, first, second);
+}
+
+// Stops a player from joining on a keyboard that is in use.
+int64_t __fastcall OnJoin(int64_t manager, int player, char title, int* out, uint32_t mask) {
+  int64_t result = reinterpret_cast<JoinFn>(game::Base() + game::kJoin)(manager, player, title, out, mask);
+  if (!static_cast<int>(result) || !IsKeyboard(*out) || player < 0 || player > 1) return result;
+  if (IsKeyboard(input::Slot(1 - player))) {
+    *out = -1;
+    return 0;
+  }
+  auto& primary = Field<int8_t>(manager, game::kInputPrimaryPlayer);
+  if (primary == 1 - player) {
+    primary = static_cast<int8_t>(player);
+    *out = game::kPadSlots + 2 * player;
+  }
+  return result;
 }
 
 int64_t __fastcall OnInit(int64_t a1) {
@@ -288,6 +358,11 @@ int64_t __fastcall OnInput(int64_t manager, int slot, uint8_t* out) {
     polled[slot].y = (128 - sticks[1]) / 127.0f;
   }
   bool menu = Field<uint8_t>(manager, game::kInputMenuMode) != 0;
+  if (!menu && Muted(slot)) {
+    held = 0;
+    polled[slot].held = 0;
+    return result;
+  }
   if (menu || !(frozen >> slot & 1)) return result;
   held = kept[slot];
   if (!IsKeyboard(slot)) {
@@ -299,6 +374,15 @@ int64_t __fastcall OnInput(int64_t manager, int slot, uint8_t* out) {
 
 // Adds the mod's bindings to the screen's checksum.
 int64_t __fastcall OnHash(int64_t manager) {
+  // Shows the keyboard for one player only.
+  int16_t* slots = ScreenSlots();
+  if (IsKeyboard(slots[0]) && IsKeyboard(slots[1])) {
+    int loser = Muted(input::Slot(0)) || !IsKeyboard(input::Slot(0)) && IsKeyboard(input::Slot(1)) ? 0 : 1;
+    if (input::Slot(loser) < 0) Field<int16_t>(Screen(), game::kScreenFirstSlots + 2 * loser) = -1;
+    slots[loser] = -1;
+  }
+  for (int player = 0; player < 2; ++player)
+    if (slots[player] < 0) ClearDevice(manager, player);
   auto result = static_cast<uint32_t>(reinterpret_cast<HashFn>(game::Base() + game::kMappingHash)(manager));
   for (auto& bindings : edit)
     for (const Binding& b : bindings) result = (result ^ Raw(b)) * 0x9E3779B1u;
@@ -316,6 +400,10 @@ bool Install(const std::string& path) {
   ok &= hook::Call(base + game::kInputPollCall, base + game::kInputPoll, reinterpret_cast<void*>(OnInput));
   ok &= hook::Call(base + game::kKeyboardPollCall, base + game::kKeyboardPoll, reinterpret_cast<void*>(OnPoll));
   ok &= hook::Call(base + game::kBindingCaptureCall, base + game::kBindingCapture, reinterpret_cast<void*>(OnCapture));
+  ok &= hook::Call(base + game::kDevicePickCall, base + game::kBindingCapture, reinterpret_cast<void*>(OnDevicePick));
+  ok &= hook::Call(base + game::kMouseToggleCall, base + game::kPrimaryKeyboard,
+                   reinterpret_cast<void*>(OnMouseToggle));
+  ok &= hook::Call(base + game::kJoinCall, base + game::kJoin, reinterpret_cast<void*>(OnJoin));
   for (uintptr_t site : game::kBindingNameCalls)
     ok &= hook::Call(base + site, base + game::kBindingName, reinterpret_cast<void*>(OnName));
   ok &= hook::Call(base + game::kMappingDefaultsCall, base + game::kMappingDefaults,
@@ -331,7 +419,7 @@ bool Install(const std::string& path) {
 }
 
 bool Down(Action action, int slot, const uint8_t* device) {
-  if (!ValidSlot(slot)) return false;
+  if (!ValidSlot(slot) || Muted(slot)) return false;
   const Binding& b = live[action][slot];
   uintptr_t devices = game::At<uintptr_t>(game::kDeviceManager);
   uintptr_t manager = game::At<uintptr_t>(game::kInputManager);
@@ -365,11 +453,6 @@ int Key(Action action, int slot) {
   UINT code = live[action][slot].code;
   if (code & 0x80) code = 0xE000 | (code & 0x7F);  // Marks an extended key.
   return static_cast<int>(MapVirtualKeyA(code, MAPVK_VSC_TO_VK_EX));
-}
-
-int Button(Action action, int slot) {
-  const Binding& b = ValidSlot(slot) ? live[action][slot] : kDefaultButtons[action];
-  return b.kind == 1 ? b.code : -1;
 }
 
 Buttons Read(int slot) { return ValidSlot(slot) ? polled[slot] : Buttons{}; }

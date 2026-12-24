@@ -61,6 +61,7 @@ orbit::Settings ReadSettings() {
   std::string split = Text("Camera", "SplitScreen", "Vertical");
   s.splitMode = _stricmp(split.c_str(), "Horizontal") == 0 ? 2 : _stricmp(split.c_str(), "Dynamic") == 0 ? 0 : 1;
   s.keepSplit = Setting("Camera", "KeepSplit", 1) != 0;
+  s.splitFreecam = Setting("Camera", "SplitScreenFreecam", 0) != 0;
   return s;
 }
 

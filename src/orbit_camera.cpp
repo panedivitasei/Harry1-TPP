@@ -607,12 +607,15 @@ bool Drive(int player, int role, uint8_t* camera, uint8_t* character, bool want,
   }
   memcpy(matrix, orbitMatrix, sizeof(orbitMatrix));
 
+  float look[3] = {position[0], position[1] + kTargetHeight, position[2]};
+  if (role == 1) {  // Split-screen shifts the picture to centre this point.
+    float away = std::hypot(std::hypot(look[0] - matrix[12], look[1] - matrix[13]), look[2] - matrix[14]);
+    for (int i = 0; i < 3; ++i) look[i] = matrix[12 + i] + matrix[8 + i] * std::max(away, kMinDistance);
+  }
+
   // Copies the orbit into the game's camera state.
   memcpy(camera + game::kCameraPosition, matrix + 12, 3 * sizeof(float));
-  auto target = reinterpret_cast<float*>(camera + game::kCameraTarget);
-  target[0] = position[0];
-  target[1] = position[1] + kTargetHeight;
-  target[2] = position[2];
+  memcpy(camera + game::kCameraTarget, look, sizeof(look));
   *reinterpret_cast<uint32_t*>(camera + game::kCameraYaw) =
       static_cast<uint32_t>(std::lround(orbit.yaw * 32768.0f / kPi)) & 0xFFFF;
   return true;
@@ -674,7 +677,7 @@ void UpdateFrame() {
       freecam.placed = false;
     }
     bool own = settings.orbit && orbits[player].enabled && !cut && !ViewingDisplay(camera) && Human(player);
-    freecam.on = freecam.on && (SplitScreen() ? own : want && player == main);
+    freecam.on = freecam.on && (SplitScreen() ? own && settings.splitFreecam : want && player == main);
     if (freecam.on) still |= input::Slots(player);
   }
   keybinds::Freeze(still);
@@ -709,7 +712,7 @@ void __fastcall OnSplitUpdate(uint8_t* camera, uint8_t* character, uint8_t* main
     if (player < 0 || player > 1) return;
     bool cut = cutscene::Playing();
     bool split = SplitScreen();
-    bool want = settings.orbit && orbits[player].enabled && !cut && split;
+    bool want = settings.orbit && orbits[player].enabled && !cut && split && !ViewingDisplay(main);
     Drive(player, 1, camera, character, want, cut);
     // The game draws a lone player through this camera.
     if (mainDriven && !split && !(Human(0) && Human(1)))
@@ -751,6 +754,13 @@ int64_t __fastcall OnCoopMode(uint8_t* viewports, int mode, int players) {
 void __fastcall OnSplitDistance(uint8_t* viewports, float* dt, void* players) {
   reinterpret_cast<SplitDistanceFn>(game::Base() + game::kSplitDistance)(viewports, dt, players);
   if (*reinterpret_cast<int*>(viewports + game::kViewportCount) != 2) return;
+  auto camera = game::At<const uint8_t*>(game::kMainCamera);
+  if (camera && ViewingDisplay(camera)) {
+    // Only the main camera can frame a hub display.
+    *reinterpret_cast<int*>(viewports + game::kViewportSplitMode) = 0;
+    *reinterpret_cast<float*>(viewports + game::kViewportDistance) = 0.0f;
+    return;
+  }
   if (settings.splitMode) {
     *reinterpret_cast<int*>(viewports + game::kViewportSplitMode) = settings.splitMode;
     return;

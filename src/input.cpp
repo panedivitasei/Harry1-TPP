@@ -38,7 +38,26 @@ bool hidden;                          // Set while the cursor is hidden.
 bool captured;
 DWORD lastClip;
 
+// Makes the game look for controllers when one appears in a new XInput slot.
+void FindPads() {
+  static DWORD lastScan;
+  static uint32_t known;
+  DWORD now = GetTickCount();
+  if (now - lastScan < 1000) return;
+  lastScan = now;
+  auto manager = game::At<uint8_t*>(game::kDeviceManager);
+  if (!manager) return;
+  uint32_t found = 0;
+  for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
+    XINPUT_STATE state{};
+    if (XInputGetState(i, &state) == ERROR_SUCCESS) found |= 1u << i;
+  }
+  if (found & ~known) manager[game::kDeviceRescan] = 1;
+  known = found;
+}
+
 BOOL WINAPI OnPeekMessage(LPMSG msg, HWND window, UINT first, UINT last, UINT remove) {
+  FindPads();
   DWORD now = GetTickCount();
   HWND front = GameWindow();
   bool on = front && wantCapture && now - lastCapture < kGameplayHold;
@@ -75,6 +94,12 @@ BOOL WINAPI OnClipCursor(const RECT* rect) {
 void __fastcall OnDoorMenuReset() {
   reinterpret_cast<void(__fastcall*)()>(game::Base() + game::kMenuReset)();
   game::At<uint8_t>(game::kMenuWasSelected) = menuWasSelected;
+}
+
+// Stops the mouse from moving the pointer on a hub display.
+void __fastcall OnDisplayInput(uint8_t* displays) {
+  reinterpret_cast<void(__fastcall*)(uint8_t*)>(game::Base() + game::kDisplayInput)(displays);
+  displays[game::kDisplayUseMouse] = 0;
 }
 
 // The mod reads the mouse through its own DirectInput device.
@@ -168,15 +193,6 @@ uint8_t* Device(int player) { return DeviceForSlot(Slot(player)); }
 
 bool IsPad(const uint8_t* device) { return device && device[game::kDeviceConnected]; }
 
-// Returns the XInput slot of a device.
-int XInputSlot(const uint8_t* device) {
-  if (!IsPad(device)) return -1;
-  using TypeFn = int(__fastcall*)(const void*);
-  auto vtable = *reinterpret_cast<void* const* const*>(device);
-  if (reinterpret_cast<TypeFn>(vtable[game::kDeviceTypeSlot])(device) != 1) return -1;
-  return *reinterpret_cast<const int*>(device + game::kDeviceXInputSlot);
-}
-
 }  // namespace
 
 // Looks up a player's device slot through the pad table.
@@ -220,34 +236,6 @@ uint8_t* DeviceForSlot(int slot) {
 
 namespace {
 
-// Converts a device button index to an XInput button.
-WORD ButtonMask(int code) {
-  switch (code) {
-    case 0: return XINPUT_GAMEPAD_A;
-    case 1: return XINPUT_GAMEPAD_B;
-    case 2: return XINPUT_GAMEPAD_X;
-    case 3: return XINPUT_GAMEPAD_Y;
-    case 8: return XINPUT_GAMEPAD_DPAD_LEFT;
-    case 9: return XINPUT_GAMEPAD_DPAD_RIGHT;
-    case 10: return XINPUT_GAMEPAD_DPAD_UP;
-    case 11: return XINPUT_GAMEPAD_DPAD_DOWN;
-    case 12: return XINPUT_GAMEPAD_START;
-    case 13: return XINPUT_GAMEPAD_BACK;
-    case 14: return XINPUT_GAMEPAD_LEFT_SHOULDER;
-    case 15: return XINPUT_GAMEPAD_RIGHT_SHOULDER;
-    case 18: return XINPUT_GAMEPAD_LEFT_THUMB;
-    case 19: return XINPUT_GAMEPAD_RIGHT_THUMB;
-  }
-  return 0;
-}
-
-// Finds the device slot of an XInput pad.
-int PadSlot(int pad) {
-  for (int slot = 0; slot < game::kPadSlots; ++slot)
-    if (XInputSlot(DeviceForSlot(slot)) == pad) return slot;
-  return -1;
-}
-
 // Returns the keyboard slot of a player.
 int KeyboardSlot(int player) {
   int slot = Slot(player);
@@ -265,43 +253,6 @@ void Deadzone(float& x, float& y, float deadzone) {
   y *= scale;
 }
 
-// Finds the last used pad that belongs to no player.
-int SparePad(XINPUT_STATE& out, int skipA, int skipB) {
-  static DWORD active = XUSER_MAX_COUNT;
-  static DWORD packets[XUSER_MAX_COUNT];
-  static bool connected[XUSER_MAX_COUNT];
-  static DWORD lastScan;
-  DWORD now = GetTickCount();
-  bool scanEmpty = now - lastScan >= 1000;
-  if (scanEmpty) lastScan = now;
-  for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
-    if (static_cast<int>(i) == skipA || static_cast<int>(i) == skipB) {
-      if (active == i) active = XUSER_MAX_COUNT;
-      continue;
-    }
-    if (!connected[i] && !scanEmpty) continue;
-    XINPUT_STATE state{};
-    connected[i] = XInputGetState(i, &state) == ERROR_SUCCESS;
-    if (!connected[i]) {
-      if (active == i) active = XUSER_MAX_COUNT;
-      continue;
-    }
-    if (active == XUSER_MAX_COUNT) active = i;
-    if (state.dwPacketNumber == packets[i]) continue;
-    packets[i] = state.dwPacketNumber;
-    const XINPUT_GAMEPAD& g = state.Gamepad;
-    bool busy = g.wButtons || g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
-                g.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
-                abs(g.sThumbLX) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
-                abs(g.sThumbLY) > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
-                abs(g.sThumbRX) > XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE ||
-                abs(g.sThumbRY) > XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
-    if (busy) active = i;
-  }
-  if (active == XUSER_MAX_COUNT || XInputGetState(active, &out) != ERROR_SUCCESS) return -1;
-  return static_cast<int>(active);
-}
-
 }  // namespace
 
 void Install(HMODULE game) {
@@ -310,6 +261,7 @@ void Install(HMODULE game) {
   if (!gameClipCursor) gameClipCursor = ClipCursor;
   uintptr_t base = game::Base();
   hook::Call(base + game::kDoorMenuResetCall, base + game::kMenuReset, reinterpret_cast<void*>(OnDoorMenuReset));
+  hook::Call(base + game::kDisplayInputCall, base + game::kDisplayInput, reinterpret_cast<void*>(OnDisplayInput));
 }
 
 void SetDirectInput(void* (*resolve)()) { resolveDirectInput = resolve; }
@@ -349,15 +301,6 @@ void Look(int player, float& stickX, float& stickY, float& mouseX, float& mouseY
     stickX = *reinterpret_cast<const float*>(device + game::kDeviceRightX);
     stickY = *reinterpret_cast<const float*>(device + game::kDeviceRightY);
     Deadzone(stickX, stickY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE / 32767.0f);
-  }
-  if (player == 0) {
-    XINPUT_STATE state{};
-    if (SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1))) >= 0) {
-      float x = state.Gamepad.sThumbRX / 32767.0f, y = state.Gamepad.sThumbRY / 32767.0f;
-      Deadzone(x, y, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE / 32767.0f);
-      stickX += x;
-      stickY += y;
-    }
   }
   if (player == mouseOwner) {
     mouseX = frameMouseX;
@@ -411,16 +354,6 @@ bool Pressed(keybinds::Action action, int player) {
     if (player == mouseOwner) {
       int key = keybinds::Key(action, KeyboardSlot(player));
       if (key && (GetAsyncKeyState(key) & 0x8000)) down = true;
-    }
-    if (player == 0) {
-      XINPUT_STATE state{};
-      int pad = SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1)));
-      if (pad >= 0) {
-        int spare = PadSlot(pad);
-        WORD button = ButtonMask(keybinds::Button(action, spare));
-        auto device = DeviceForSlot(spare);
-        if (button ? (state.Gamepad.wButtons & button) != 0 : keybinds::Down(action, spare, device)) down = true;
-      }
     }
   }
   bool pressed = down && !held[action][player];
