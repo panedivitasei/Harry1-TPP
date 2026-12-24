@@ -1,4 +1,4 @@
-# LHP1-TPP
+# Harry1-TPP
 
 The definitive third-person perspective mod for LEGO Harry Potter: Years 1-4.
 
