@@ -87,6 +87,8 @@ constexpr int kMouseDevice = 24;                 // Mouse*
 constexpr int kDeviceTypeSlot = 1;  // Virtual function that returns 1 for an XInput pad.
 constexpr int kDeviceRightX = 20;   // float from -1 to 1
 constexpr int kDeviceRightY = 24;
+constexpr int kDeviceLeftTrigger = 28;  // float from 0 to 1
+constexpr int kDeviceRightTrigger = 32;
 constexpr int kDeviceButtons = 60;      // One byte per button.
 constexpr int kDeviceConnected = 764;   // byte
 constexpr int kDeviceAxes = 772;        // float[]
@@ -112,7 +114,11 @@ constexpr uintptr_t kMenuAddRow = 0x2DB70;  // (menu, text)
 constexpr int kMenuSelectedRow = 52;        // int
 constexpr int kMenuLeft = 92;               // int flag for a left press
 constexpr int kMenuRight = 96;              // int flag for a right press
+constexpr int kMenuChosen = 100;            // int flag for a selected row
 constexpr int kMenuRowsDrawn = 144;         // int rows added this frame
+constexpr uintptr_t kMenuSound = 0x138C1A8;  // int sound played by the menu
+constexpr uintptr_t kSoundIndex = 0xA0A10;   // (id)
+constexpr int kToggleSound = 69;
 constexpr uintptr_t kOptionsControlRowCall = 0x2412B4;
 constexpr uintptr_t kOptionsInput = 0x23F780;       // (menu)
 constexpr uintptr_t kOptionsInputSlot = 0x1063898;  // The options entry in the game's menu table.
@@ -131,6 +137,19 @@ constexpr uintptr_t kKeyboardDefaults = 0x13F4670;  // + kKeyboardDefaultsSize *
 constexpr int kKeyboardDefaultsSize = 96;
 constexpr uintptr_t kKeyboardPoll = 0x537960;  // (manager, slot, out)
 constexpr uintptr_t kKeyboardPollCall = 0x52ED3F;
+constexpr uintptr_t kInputPoll = 0x52ECF0;  // (manager, slot, out)
+constexpr uintptr_t kInputPollCall = 0x50E317;
+constexpr int kPolledSticks = 8;         // byte[4] in that output, 128 in the middle
+constexpr int kPolledTriggers = 12;      // byte[4]
+constexpr int kPolledButtons = 16;       // uint32
+constexpr uint32_t kButtonLeft = 0x8000;
+constexpr uint32_t kButtonRight = 0x2000;
+constexpr uint32_t kButtonUp = 0x1000;
+constexpr uint32_t kButtonDown = 0x4000;
+constexpr uint32_t kButtonJump = 0x40;
+constexpr uint32_t kButtonPreviousSpell = 0x4;
+constexpr uint32_t kButtonNextSpell = 0x8;
+constexpr uint32_t kPolledKept = 0xA0;  // Action and special.
 
 // Fields of the Control Setup screen.
 constexpr uintptr_t kControlScreen = 0x13F47F0;
@@ -161,6 +180,155 @@ constexpr uintptr_t kMappingHash = 0x4BA7F0;  // (manager)
 constexpr uintptr_t kMappingHashCalls[] = {0x533840, 0x55BB13};
 constexpr uintptr_t kBindingsRequired = 0x4B5CB0;  // (screen)
 constexpr uintptr_t kBindingsRequiredCalls[] = {0x533F46, 0x534191, 0x53444F, 0x55BBC5};
+
+// Fields of a character that casts Leviosa.
+constexpr uintptr_t kLevitateState = 0x10565B0;  // int state id of the spell
+constexpr int kCharacterSteering = 5664;
+constexpr int kCharacterState = 1804;       // int16
+constexpr int kCharacterHeld = 1752;        // Piece* being levitated
+constexpr int kCharacterTarget = 2304;       // Gizmo* marked by the ring
+constexpr int kCharacterTargetPlace = 2288;  // float[3]
+constexpr int kCharacterPose = 1792;        // int16 animation of the spell
+constexpr int kCharacterHeading = 176;      // uint16 direction to turn to
+constexpr int kCharacterVelocity = 7016;    // float[3]
+constexpr int kCharacterAnimations = 7000;  // Animations of the character.
+constexpr int kCharacterWalks = 6898;       // int16[3] tiptoe, walk and run animations
+constexpr int kCharacterData = 7008;
+constexpr int kDataInfo = 72;
+constexpr int kInfoSpeeds = 64;  // float[3] tiptoe, walk and run speeds
+constexpr int kInfoFlags = 160;
+constexpr uint32_t kInfoNoTiptoe = 8;
+constexpr int kPadSpeed = 44;  // float walking speed asked for
+constexpr int kPadFlags = 98;  // byte
+constexpr uint8_t kPadFollowsCursor = 0x80;
+constexpr int kPadStick = 166;  // Left stick and directional pad bytes in the pad record.
+
+// The spell wheel picks a spell with the direction of the left stick.
+constexpr uintptr_t kWheelState = 0x1056778;  // int state id of choosing a spell
+constexpr uintptr_t kWheelAim = 0x65F20;      // (wheel, pad, player)
+constexpr uintptr_t kWheelAimCall = 0xB4107;
+constexpr int kPadAngle = 42;      // uint16 direction, clockwise from up
+constexpr int kPadStickPush = 48;  // float[2]
+
+// The spell's entry in the state table holds the function that roots the caster.
+constexpr uintptr_t kLevitateUpdate = 0x153A30;  // (character)
+constexpr uintptr_t kLevitateUpdateSlot = 0x105E140;
+
+// The animation picker first chooses a pad for the character.
+constexpr uintptr_t kChoosePad = 0x1631D0;  // (character, pad, 0)
+constexpr uintptr_t kChoosePadCall = 0x2627F5;
+constexpr uintptr_t kHasAnimation = 0x4FCA0;           // (animations, id)
+constexpr int kRaisedWandWalks[] = {557, 558, 559};  // Tiptoe, walk and run with the wand held up.
+
+// The caster has to keep a target during the spell.
+constexpr uintptr_t kSetTarget = 0x2F660;  // (character, kind, gizmo, flags, piece)
+constexpr uintptr_t kSetTargetCall = 0x1514AD;
+
+// The spell pulls an object to a goal in the space of its area.
+constexpr uintptr_t kSteer = 0x1D52E0;  // (steering, character, body, area, push, scale)
+constexpr uintptr_t kSteerCall = 0x150EAC;
+constexpr uintptr_t kMoveGoal = 0x1D75F0;  // (steering, seconds, area)
+constexpr uintptr_t kMoveGoalCall = 0x151694;
+constexpr uintptr_t kPull = 0x1D4E30;  // (steering, body, area, force, pull, seconds, world)
+constexpr uintptr_t kPullCall = 0x14F5D7;
+constexpr uintptr_t kTurn = 0x1D4AC0;  // (steering, body, area, spin, seconds, rotation)
+constexpr uintptr_t kTurnCall = 0x14F6DE;
+constexpr uintptr_t kApplyForce = 0x1A2490;  // (object, force, point)
+constexpr uintptr_t kApplyForceCall = 0x14F792;
+constexpr uintptr_t kJoinForceCall = 0x14FB37;  // Applies the same force to a joining piece.
+constexpr uintptr_t kDrag = 0x1D48F0;  // (steering, body)
+constexpr uintptr_t kDragCall = 0x14F7CC;
+constexpr uintptr_t kSnap = 0x147510;  // (gizmo, entry, force, unused, world)
+constexpr uintptr_t kSnapCall = 0x150676;
+constexpr uintptr_t kStartJoin = 0x147C90;  // (gizmo, entry, joint, other, other joint, world)
+constexpr uintptr_t kStartJoinCalls[] = {0x14E0D9, 0x14E583, 0x14E786};
+constexpr uintptr_t kTurnStrength = 0x105BED8;  // float
+constexpr uintptr_t kGoalSink = 0x105BEB0;      // float distance of a hovering goal below the top of its area
+constexpr uintptr_t kTickSeconds = 0x141938C;   // float
+constexpr int kSteeringGoal = 48;               // float[3] in the space of the area
+constexpr int kSteeringVelocity = 128;          // float[3]
+constexpr int kSteeringMatrix = 176;            // float[16]
+constexpr int kSteeringStrength = 252;          // float
+constexpr int kSteeringMode = 292;              // uint16
+constexpr uint16_t kSteeringKeepsGoal = 2;
+constexpr uint16_t kSteeringLiftsFirst = 8;
+constexpr int kSteeringFlags = 294;  // byte
+constexpr uint8_t kSteeringPaused = 0x10;
+
+// Fields of a levitation area.
+constexpr int kAreaBase = 52;    // float height of the bottom
+constexpr int kAreaSize = 64;    // float half width, half depth and height
+constexpr int kAreaHeight = 72;  // float
+constexpr int kAreaLeash = 88;   // float distance allowed from the caster
+constexpr int kAreaFlags = 92;   // uint16
+constexpr uint16_t kAreaClamped = 1;
+constexpr uint16_t kAreaAxes = 4;
+constexpr uint16_t kAreaMargins = 8;
+constexpr int kAreaShape = 96;  // int 0 floor, 1 wall
+constexpr int kAreaWall = 1;
+constexpr int kAreaNoShape = 2;
+constexpr int kAreaBytes = 112;
+
+// A gizmo holds one levitation area with its pieces.
+constexpr uintptr_t kFindGizmo = 0x149450;  // (manager, character)
+constexpr uintptr_t kFindGizmoCall = 0x1517AD;
+constexpr uintptr_t kFindPiece = 0x14A620;     // (gizmo, character) -> entry
+constexpr uintptr_t kPieceOutside = 0x151E90;  // (gizmo, entry)
+constexpr uintptr_t kPieceOutsideCalls[] = {0x14DC5B, 0x14EFBF};
+constexpr int kGizmoList = 88;        // First node of the manager.
+constexpr int kGizmoNode = 24;        // Next node.
+constexpr int kGizmoPosition = 96;    // float[3]
+constexpr int kGizmoOffset = 400;     // float[3]
+constexpr int kGizmoState = 114;      // byte
+constexpr uint8_t kGizmoActive = 3;
+constexpr int kGizmoStructure = 176;  // Parts that the pieces join to.
+constexpr int kGizmoArea = 208;
+constexpr int kGizmoRadius = 328;  // float
+constexpr int kGizmoBottom = 352;  // float depth of the box below the gizmo
+constexpr int kGizmoFlags = 356;   // uint32
+constexpr uint32_t kGizmoNeedsSight = 0x20;
+constexpr uint32_t kGizmoReturns = 0x100;
+constexpr uint32_t kGizmoLocks = 0x400;
+constexpr uint32_t kGizmoSnaps = 0x10000;
+constexpr int kGizmoPartsSlot = 54;  // Virtual function that returns the pieces.
+
+// Each piece has an entry in a list.
+constexpr int kEntryFirst = 40;
+constexpr int kEntryNext = 8;
+constexpr int kEntryObject = 16;
+constexpr int kEntryPiece = 40;
+constexpr int kObjectModel = 32;
+constexpr int kModelRigid = 272;
+constexpr int kModelMatrixSlot = 1;  // Virtual function that copies the matrix.
+constexpr int kPieceHome = 64;       // float[3]
+constexpr int kPieceUpperJoints = 80;       // float*[40]
+constexpr int kPieceStructureJoints = 224;  // float*[256]
+constexpr int kPieceLowerJoints = 400;      // float*[40]
+constexpr int kPieceJointLimit = 40;
+constexpr int kStructureJointLimit = 256;
+constexpr int kPieceState = 720;  // int
+constexpr int kPieceHeld = 1;
+constexpr int kPieceJoining = 2;
+constexpr int kPieceJoined = 3;
+constexpr int kPieceJoinTarget = 816;  // float[3] in the world
+constexpr int kPieceJoinPoint = 832;   // float[3] on the piece
+constexpr int kPieceStateTime = 800;  // float seconds in the state
+constexpr int kHeldBody = 760;
+
+// Fields of a levitated body.
+constexpr uintptr_t kBodyPosition = 0x1D7090;    // (body, out)
+constexpr uintptr_t kMatrixRotation = 0x50C380;  // (matrix, out)
+constexpr uintptr_t kWake = 0x33DEF0;            // (rigid)
+constexpr int kBodyRigid = 16;
+constexpr int kRigidMatrix = 96;
+constexpr int kRigidMotion = 168;
+constexpr int kMotionVelocity = 32;  // float[3]
+constexpr int kMotionSpin = 48;      // float[3]
+
+constexpr uintptr_t kWorldPhysics = 0x100350;
+constexpr int kPhysicsGravity = 20;  // float, negative is down
+constexpr uintptr_t kGround = 0x2ADE0;  // (character, position, radius, mask)
+constexpr float kNoGround = 2000000.0f;
 
 // The line test shortens a ray to its first hit.
 constexpr uintptr_t kRayTest = 0x4222C0;

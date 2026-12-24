@@ -4,6 +4,8 @@
 
 #include <cstdint>
 
+#include "keybinds.h"
+
 namespace input {
 
 // Installs the cursor hooks.
@@ -28,8 +30,17 @@ void BeginFrame();
 // Reads a player's camera input.
 void Look(int player, float& stickX, float& stickY, float& mouseX, float& mouseY);
 
-// Returns true once per press of the camera toggle.
-bool TogglePressed(int player);
+// Checks whether a player holds the key for turning an object.
+bool RotateHeld(int player);
+
+// Returns true once per press of a binding.
+bool Pressed(keybinds::Action action, int player);
+
+// Returns a bit mask of the device slots that a player uses.
+uint32_t Slots(int player);
+
+// Reads the controls that move a player's freecam.
+void Fly(int player, float& right, float& up, float& forward);
 
 // Locks the cursor for mouse look.
 void Capture(bool on);

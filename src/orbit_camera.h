@@ -11,6 +11,9 @@ struct Settings {
   bool hideCursor = true;  // Hides the cursor during play.
   float mouseSensitivity = 1.0f;
   float gamepadSensitivity = 1.0f;
+  float leviosaSensitivity = 0.5f;  // Speed of an object held with Leviosa.
+  float leviosaWeight = 0.5f;       // Weight of that object.
+  bool leviosaCollision = true;     // Keeps held objects inside their area.
   bool invertY = false;
   float ease = 0.6f;  // Blend time in seconds.
   bool skipCutscenes = true;

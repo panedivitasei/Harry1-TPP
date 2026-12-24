@@ -13,6 +13,8 @@ add_library(dinput8 SHARED
   src/keybinds.cpp
   src/options.cpp
   src/cutscene.cpp
+  src/held_object.cpp
+  src/spell_wheel.cpp
   src/orbit_camera.cpp
   src/dinput8.def)
 

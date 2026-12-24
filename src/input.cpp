@@ -20,7 +20,7 @@
 namespace input {
 namespace {
 
-bool toggleHeld[2];
+bool held[keybinds::kActions][2];
 
 // The cursor is updated from the game's message loop.
 using PeekMessageFn = BOOL(WINAPI*)(LPMSG, HWND, UINT, UINT, UINT);
@@ -142,6 +142,15 @@ void TakeMouse(float& dx, float& dy) {
   dy = static_cast<float>(state.lY);
 }
 
+constexpr UINT kRotateKey = 0x13;  // Scan code of R.
+constexpr UINT kFastKey = 0x2A;    // Scan code of left Shift.
+constexpr float kFast = 1.6f;  // Share of the normal freecam speed.
+constexpr float kSlow = 0.4f;
+
+bool KeyHeld(UINT scan) {
+  return (GetAsyncKeyState(static_cast<int>(MapVirtualKeyA(scan, MAPVK_VSC_TO_VK))) & 0x8000) != 0;
+}
+
 float frameMouseX, frameMouseY;
 int mouseOwner;
 
@@ -237,6 +246,12 @@ int PadSlot(int pad) {
   for (int slot = 0; slot < game::kPadSlots; ++slot)
     if (XInputSlot(DeviceForSlot(slot)) == pad) return slot;
   return -1;
+}
+
+// Returns the keyboard slot of a player.
+int KeyboardSlot(int player) {
+  int slot = Slot(player);
+  return slot >= game::kPadSlots ? slot : game::kPadSlots + 2 * player;
 }
 
 void Deadzone(float& x, float& y, float deadzone) {
@@ -350,14 +365,51 @@ void Look(int player, float& stickX, float& stickY, float& mouseX, float& mouseY
   }
 }
 
-bool TogglePressed(int player) {
+bool RotateHeld(int player) {
+  if (player != mouseOwner || !GameWindow()) return false;
+  return KeyHeld(kRotateKey);
+}
+
+uint32_t Slots(int player) {
+  int slot = Slot(player), other = Slot(1 - player);
+  uint32_t slots = slot >= 0 ? 1u << slot : 0;
+  int keyboard = KeyboardSlot(player);
+  if (player == mouseOwner && keyboard != other) slots |= 1u << keyboard;
+  return slots;
+}
+
+void Fly(int player, float& right, float& up, float& forward) {
+  right = up = forward = 0.0f;
+  if (!GameWindow()) return;
+  bool fast = player == mouseOwner && KeyHeld(kFastKey), slow = false;
+  uint32_t slots = Slots(player);
+  for (int slot = 0; slot < keybinds::kSlots; ++slot) {
+    if (!(slots >> slot & 1)) continue;
+    keybinds::Buttons read = keybinds::Read(slot);
+    auto pressed = [&](uint32_t button) { return (read.held & button) != 0 ? 1.0f : 0.0f; };
+    Deadzone(read.x, read.y, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE / 32767.0f);
+    right += read.x + pressed(game::kButtonRight) - pressed(game::kButtonLeft);
+    forward += read.y + pressed(game::kButtonUp) - pressed(game::kButtonDown);
+    up += pressed(game::kButtonNextSpell) - pressed(game::kButtonPreviousSpell);
+    if (slot >= game::kPadSlots) fast |= (read.held & game::kButtonJump) != 0;
+    auto device = DeviceForSlot(slot);
+    if (!IsPad(device)) continue;
+    constexpr float kPulled = XINPUT_GAMEPAD_TRIGGER_THRESHOLD / 255.0f;
+    fast |= *reinterpret_cast<const float*>(device + game::kDeviceRightTrigger) > kPulled;
+    slow |= *reinterpret_cast<const float*>(device + game::kDeviceLeftTrigger) > kPulled;
+  }
+  float speed = fast == slow ? 1.0f : fast ? kFast : kSlow;
+  for (float* axis : {&right, &up, &forward}) *axis = std::clamp(*axis, -1.0f, 1.0f) * speed;
+}
+
+bool Pressed(keybinds::Action action, int player) {
   if (player < 0 || player > 1) return false;
   bool down = false;
   if (GameWindow()) {
     int slot = Slot(player);
-    if (keybinds::Down(slot, DeviceForSlot(slot))) down = true;
+    if (keybinds::Down(action, slot, DeviceForSlot(slot))) down = true;
     if (player == mouseOwner) {
-      int key = keybinds::Key(slot >= game::kPadSlots ? slot : game::kPadSlots + 2 * player);
+      int key = keybinds::Key(action, KeyboardSlot(player));
       if (key && (GetAsyncKeyState(key) & 0x8000)) down = true;
     }
     if (player == 0) {
@@ -365,13 +417,14 @@ bool TogglePressed(int player) {
       int pad = SparePad(state, XInputSlot(Device(0)), XInputSlot(Device(1)));
       if (pad >= 0) {
         int spare = PadSlot(pad);
-        WORD button = ButtonMask(keybinds::Button(spare));
-        if (button ? (state.Gamepad.wButtons & button) != 0 : keybinds::Down(spare, DeviceForSlot(spare))) down = true;
+        WORD button = ButtonMask(keybinds::Button(action, spare));
+        auto device = DeviceForSlot(spare);
+        if (button ? (state.Gamepad.wButtons & button) != 0 : keybinds::Down(action, spare, device)) down = true;
       }
     }
   }
-  bool pressed = down && !toggleHeld[player];
-  toggleHeld[player] = down;
+  bool pressed = down && !held[action][player];
+  held[action][player] = down;
   return pressed;
 }
 

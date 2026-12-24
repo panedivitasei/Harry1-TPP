@@ -27,9 +27,9 @@ std::string Text(const char* section, const char* key, const char* fallback) {
   return value;
 }
 
-// Saves a camera setting to the ini.
-void SaveSetting(const char* key, int value) {
-  WritePrivateProfileStringA("Camera", key, std::to_string(value).c_str(), iniPath.c_str());
+// Saves a setting to the ini.
+void SaveSetting(const char* section, const char* key, int value) {
+  WritePrivateProfileStringA(section, key, std::to_string(value).c_str(), iniPath.c_str());
 }
 
 FARPROC SystemDirectInput() {
@@ -50,6 +50,9 @@ orbit::Settings ReadSettings() {
   s.hideCursor = Setting("Controls", "HideCursor", 1) != 0;
   s.mouseSensitivity = std::clamp(Setting("Camera", "MouseSensitivity", 100), 10, 500) / 100.0f;
   s.gamepadSensitivity = std::clamp(Setting("Camera", "GamepadSensitivity", 100), 10, 500) / 100.0f;
+  s.leviosaSensitivity = std::clamp(Setting("Leviosa", "Sensitivity", 50), 10, 500) / 100.0f;
+  s.leviosaWeight = std::clamp(Setting("Leviosa", "Weight", 50), 0, 200) / 100.0f;
+  s.leviosaCollision = Setting("Leviosa", "Collision", 1) != 0;
   s.invertY = Setting("Camera", "InvertMouse", 0) != 0;
   s.ease = std::clamp(Setting("Camera", "Ease", 60), 0, 300) / 100.0f;
   s.skipCutscenes = Setting("Gameplay", "SkipCutscenes", 1) != 0;

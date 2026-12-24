@@ -20,20 +20,24 @@ struct Row {
 };
 
 constexpr int kMaxRows = 32;
-constexpr uint8_t kCameraEntry = 21;    // First entry after the game's own 21.
-constexpr uint8_t kCameraLabel = 29;    // Label slot the screen leaves unused.
+constexpr uint8_t kFirstEntry = 21;     // First entry after the game's own 21.
+constexpr uint8_t kLabels[kActions] = {29, 44};  // Label slots the screen leaves unused.
 constexpr uint8_t kRowOptional = 0x08;  // Marks a row that needs no binding.
 constexpr int kCaptureCall = 27;        // Scan mode for capturing a binding.
-constexpr char kCameraLabelText[] = "Camera toggle";
+constexpr const char* kLabelTexts[kActions] = {"Camera toggle", "Freecam"};
 
 Row rows[kMaxRows];
-int rowCount, cameraRow = -1;
-Binding live[kSlots];
-Binding edit[2];  // Unsaved binding of each player.
+int rowCount, firstRow = -1;
+Binding live[kActions][kSlots];
+Binding edit[kActions][2];  // Unsaved bindings of each player.
+uint32_t frozen;            // Bit mask of the stopped slots.
+Buttons polled[kSlots];     // Last read of each slot.
+uint32_t kept[kSlots];      // Buttons held since a slot stopped.
 std::string savePath;
 
-constexpr Binding kDefaultKey{7, 0, 0x3B};   // F1
-constexpr Binding kDefaultButton{1, 0, 18};  // Left stick click
+constexpr Binding kDefaultKeys[kActions] = {{7, 0, 0x3B}, {7, 0, 0x3D}};  // F1 and F3
+constexpr Binding kSecondFreecam{7, 0, 0x3E};                            // F4 for player 2
+constexpr Binding kDefaultButtons[kActions] = {{1, 0, 18}, {1, 0, 19}};    // Left and right stick click
 
 // A default binding that replaces the game's own.
 struct KeyDefault {
@@ -41,6 +45,7 @@ struct KeyDefault {
   Binding binding;
 };
 
+constexpr int kSecondKeyboard = 6;  // First keyboard slot of player 2.
 constexpr int kLeftClick = 0, kMiddleClick = 2;
 
 constexpr KeyDefault kKeyDefaults[] = {
@@ -71,6 +76,7 @@ using ApplyFn = int64_t(__fastcall*)(int64_t manager, int slot, int player);
 using HashFn = int64_t(__fastcall*)(int64_t manager);
 using RequiredFn = char(__fastcall*)(int64_t screen);
 using PollFn = int64_t(__fastcall*)(int64_t manager, int slot, uint32_t* out);
+using InputFn = int64_t(__fastcall*)(int64_t manager, int slot, uint8_t* out);
 
 template <class T>
 T& Field(uintptr_t base, int offset) {
@@ -80,7 +86,13 @@ T& Field(uintptr_t base, int offset) {
 uintptr_t Screen() { return game::Base() + game::kControlScreen; }
 bool IsKeyboard(int slot) { return slot >= game::kPadSlots && slot < kSlots; }
 bool ValidSlot(int slot) { return slot >= 0 && slot < kSlots; }
-const Binding& Default(int slot) { return IsKeyboard(slot) ? kDefaultKey : kDefaultButton; }
+const Binding& Default(int action, int slot) {
+  if (action == kFreecam && slot >= kSecondKeyboard) return kSecondFreecam;
+  return IsKeyboard(slot) ? kDefaultKeys[action] : kDefaultButtons[action];
+}
+
+// Returns the action of a row or -1 for a row of the game.
+int RowAction(int entry) { return entry >= kFirstEntry && entry < kFirstEntry + kActions ? entry - kFirstEntry : -1; }
 
 uint32_t Raw(const Binding& b) {
   uint32_t raw;
@@ -95,11 +107,16 @@ Binding FromRaw(uint32_t raw) {
 }
 
 void Load() {
-  for (int slot = 0; slot < kSlots; ++slot) live[slot] = Default(slot);
+  for (int action = 0; action < kActions; ++action)
+    for (int slot = 0; slot < kSlots; ++slot) live[action][slot] = Default(action, slot);
   FILE* file = fopen(savePath.c_str(), "rb");
   if (!file) return;
-  Binding saved[kSlots];
-  if (fread(saved, sizeof(saved), 1, file) == 1) memcpy(live, saved, sizeof(live));
+  // Files of older versions hold fewer actions.
+  for (int action = 0; action < kActions; ++action) {
+    Binding saved[kSlots];
+    if (fread(saved, sizeof(saved), 1, file) != 1) break;
+    memcpy(live[action], saved, sizeof(saved));
+  }
   fclose(file);
 }
 
@@ -110,15 +127,16 @@ void Save() {
   fclose(file);
 }
 
-// Adds the camera row after the game's last binding row.
+// Adds the mod's rows after the game's last binding row.
 void BuildRows() {
   auto source = reinterpret_cast<const Row*>(game::Base() + game::kControlRows);
   rowCount = 0;
-  for (int i = 0; rowCount < kMaxRows - 2; ++i) {
+  for (int i = 0; rowCount < kMaxRows - 1 - kActions; ++i) {
     if (source[i].label == 0xFF || source[i].type != 0) {
-      if (cameraRow < 0) {
-        cameraRow = rowCount;
-        rows[rowCount++] = Row{0, kCameraEntry, kCameraLabel, 0, 0.0f};
+      if (firstRow < 0) {
+        firstRow = rowCount;
+        for (int action = 0; action < kActions; ++action)
+          rows[rowCount++] = Row{0, static_cast<uint8_t>(kFirstEntry + action), kLabels[action], 0, 0.0f};
       }
     }
     rows[rowCount++] = source[i];
@@ -138,22 +156,23 @@ void SetDefaults() {
 int64_t __fastcall OnInit(int64_t a1) {
   SetDefaults();
   int64_t result = reinterpret_cast<InitFn>(game::Base() + game::kControlInit)(a1);
-  game::At<const char*>(game::kControlLabels + 8 * kCameraLabel) = kCameraLabelText;
+  for (int action = 0; action < kActions; ++action)
+    game::At<const char*>(game::kControlLabels + 8 * kLabels[action]) = kLabelTexts[action];
   Field<Row*>(Screen(), game::kScreenRows) = rows;
   Field<int>(Screen(), game::kScreenRowCount) = rowCount;
   Field<int>(Screen(), game::kScreenCursor) = 0;
   return result;
 }
 
-// Skips the camera row in the required bindings check.
+// Skips the mod's rows in the required bindings check.
 char __fastcall OnRequired(int64_t screen) {
-  if (cameraRow >= 0) rows[cameraRow].flags |= kRowOptional;
+  for (int i = 0; firstRow >= 0 && i < kActions; ++i) rows[firstRow + i].flags |= kRowOptional;
   char result = reinterpret_cast<RequiredFn>(game::Base() + game::kBindingsRequired)(screen);
-  if (cameraRow >= 0) rows[cameraRow].flags &= ~kRowOptional;
+  for (int i = 0; firstRow >= 0 && i < kActions; ++i) rows[firstRow + i].flags &= ~kRowOptional;
   return result;
 }
 
-// Captures a press for the camera row.
+// Captures a press for the mod's rows.
 int __fastcall OnCapture(int64_t manager, int mask, int64_t mode, uint32_t* out) {
   int result = reinterpret_cast<CaptureFn>(game::Base() + game::kBindingCapture)(manager, mask, mode, out);
   if (mode != kCaptureCall || result < 0 || !out) return result;
@@ -163,19 +182,18 @@ int __fastcall OnCapture(int64_t manager, int mask, int64_t mode, uint32_t* out)
   int player = Field<int8_t>(screen, game::kScreenPlayer);
   if (!list || cursor < 0 || cursor >= Field<int>(screen, game::kScreenRowCount) || player < 0 || player > 1)
     return result;
-  bool mine = list[cursor].type == 0 && list[cursor].entry == kCameraEntry;
+  int action = list[cursor].type == 0 ? RowAction(list[cursor].entry) : -1;
   int slot = result;
   if (IsKeyboard(slot)) slot = (player != Field<int8_t>(manager, game::kInputPrimaryPlayer)) + 4 + 2 * player;
-  if (slot != Field<int16_t>(screen, game::kScreenSlots + 2 * player)) return mine ? -1 : result;
+  if (slot != Field<int16_t>(screen, game::kScreenSlots + 2 * player)) return action >= 0 ? -1 : result;
   Binding pressed = FromRaw(*out);
-  if (!mine) {
-    if (Raw(edit[player]) == Raw(pressed)) edit[player] = Binding{};
-    return result;
-  }
+  for (auto& bindings : edit)
+    if (Raw(bindings[player]) == Raw(pressed)) bindings[player] = Binding{};
+  if (action < 0) return result;
   auto entries = reinterpret_cast<uint32_t*>(manager + game::kEditMappings + game::kMappingSize * player);
   for (int i = 0; i < game::kMappingEntries; ++i)
     if (entries[i] == Raw(pressed)) entries[i] = 0;
-  edit[player] = pressed;
+  edit[action][player] = pressed;
   Field<int>(screen, game::kScreenState) = 0;
   Field<int>(screen, game::kScreenDelayReset) = 3;
   Field<int>(screen, game::kScreenDelay) = 3;
@@ -183,46 +201,49 @@ int __fastcall OnCapture(int64_t manager, int mask, int64_t mode, uint32_t* out)
   return -1;
 }
 
-// Writes the name of the camera binding.
+// Writes the names of the mod's bindings.
 void __fastcall OnName(int64_t manager, int slot, int entry, char* out, int player, char parenthesised) {
   auto name = reinterpret_cast<NameFn>(game::Base() + game::kBindingName);
-  if (entry != kCameraEntry || player < 0 || player > 1) return name(manager, slot, entry, out, player, parenthesised);
+  int action = RowAction(entry);
+  if (action < 0 || player < 0 || player > 1) return name(manager, slot, entry, out, player, parenthesised);
   auto cell = reinterpret_cast<uint32_t*>(manager + game::kEditMappings + game::kMappingSize * player);
   uint32_t saved = *cell;
-  *cell = Raw(edit[player]);
+  *cell = Raw(edit[action][player]);
   name(manager, slot, 0, out, player, parenthesised);
   *cell = saved;
 }
 
-// Resets the selected player's camera binding.
+// Resets the selected player's bindings of the mod.
 int64_t __fastcall OnDefaults(int64_t dst, int64_t src, char flag) {
   int64_t result = reinterpret_cast<DefaultsFn>(game::Base() + game::kMappingDefaults)(dst, src, flag);
   int player = Field<int8_t>(Screen(), game::kScreenPlayer);
   if (player >= 0 && player < 2) {
     int slot = Field<int16_t>(Screen(), game::kScreenSlots + 2 * player);
-    edit[player] = ValidSlot(slot) ? Default(slot) : Binding{};
+    for (int action = 0; action < kActions; ++action)
+      edit[action][player] = ValidSlot(slot) ? Default(action, slot) : Binding{};
   }
   return result;
 }
 
-// Loads the camera binding of a device slot.
+// Loads the mod's bindings of a device slot.
 int64_t __fastcall OnLoad(int64_t manager, int64_t slot, uint32_t player) {
   int64_t result = reinterpret_cast<LoadFn>(game::Base() + game::kMappingLoad)(manager, slot, player);
-  if (player < 2) edit[player] = ValidSlot(static_cast<int>(slot)) ? live[slot] : Binding{};
+  for (int action = 0; player < 2 && action < kActions; ++action)
+    edit[action][player] = ValidSlot(static_cast<int>(slot)) ? live[action][slot] : Binding{};
   return result;
 }
 
-// Saves the edited camera binding.
+// Saves the edited bindings of the mod.
 int64_t __fastcall OnApply(int64_t manager, int slot, int player) {
   int64_t result = reinterpret_cast<ApplyFn>(game::Base() + game::kMappingApply)(manager, slot, player);
   if (player >= 0 && player < 2 && ValidSlot(slot)) {
-    live[slot] = edit[player];
+    for (int action = 0; action < kActions; ++action) live[action][slot] = edit[action][player];
     Save();
   }
   return result;
 }
 
-// Reads a keyboard slot without the camera key.
+// Reads a keyboard slot without the mod's keys.
 int64_t __fastcall OnPoll(int64_t manager, int slot, uint32_t* out) {
   auto poll = reinterpret_cast<PollFn>(game::Base() + game::kKeyboardPoll);
   uintptr_t devices = game::At<uintptr_t>(game::kDeviceManager);
@@ -230,11 +251,15 @@ int64_t __fastcall OnPoll(int64_t manager, int slot, uint32_t* out) {
   if (!keyboard || !IsKeyboard(slot)) return poll(manager, slot, out);
 
   // The game treats F1 and F2 as Start.
-  const Binding& camera = live[slot];
-  bool hide = camera.kind == 7 && camera.code >= 0 && camera.code < 256;
-  uint8_t* key = hide ? &Field<uint8_t>(keyboard, game::kKeyboardPressed + camera.code) : nullptr;
-  uint8_t pressed = key ? *key : 0;
-  if (key) *key = 0;
+  uint8_t* key[kActions] = {};
+  uint8_t pressed[kActions] = {};
+  for (int i = 0; i < kActions; ++i) {
+    const Binding& b = live[i][slot];
+    if (b.kind != 7 || b.code < 0 || b.code >= 256) continue;
+    key[i] = &Field<uint8_t>(keyboard, game::kKeyboardPressed + b.code);
+    pressed[i] = *key[i];
+    *key[i] = 0;
+  }
 
   // A left click already confirms in menus.
   auto& action = Field<Binding>(manager, game::kLiveMappings + game::kMappingSize * slot + 4 * game::kEntryAction);
@@ -244,15 +269,39 @@ int64_t __fastcall OnPoll(int64_t manager, int slot, uint32_t* out) {
 
   int64_t result = poll(manager, slot, out);
   action = bound;
-  if (key) *key = pressed;
+  for (int i = kActions - 1; i >= 0; --i)
+    if (key[i]) *key[i] = pressed[i];
   return result;
 }
 
-// Adds the camera bindings to the screen's checksum.
+// Stops the input of a player who flies the freecam.
+int64_t __fastcall OnInput(int64_t manager, int slot, uint8_t* out) {
+  int64_t result = reinterpret_cast<InputFn>(game::Base() + game::kInputPoll)(manager, slot, out);
+  if (!ValidSlot(slot)) return result;
+  polled[slot] = {};
+  if (!static_cast<uint8_t>(result)) return result;
+  auto& held = *reinterpret_cast<uint32_t*>(out + game::kPolledButtons);
+  uint8_t* sticks = out + game::kPolledSticks;
+  polled[slot].held = held;
+  if (!IsKeyboard(slot)) {
+    polled[slot].x = (sticks[0] - 128) / 127.0f;
+    polled[slot].y = (128 - sticks[1]) / 127.0f;
+  }
+  bool menu = Field<uint8_t>(manager, game::kInputMenuMode) != 0;
+  if (menu || !(frozen >> slot & 1)) return result;
+  held = kept[slot];
+  if (!IsKeyboard(slot)) {
+    memset(sticks, 128, 4);
+    memset(out + game::kPolledTriggers, 0, 4);
+  }
+  return result;
+}
+
+// Adds the mod's bindings to the screen's checksum.
 int64_t __fastcall OnHash(int64_t manager) {
   auto result = static_cast<uint32_t>(reinterpret_cast<HashFn>(game::Base() + game::kMappingHash)(manager));
-  result ^= Raw(edit[0]) * 0x9E3779B1u;
-  result ^= Raw(edit[1]) * 0x85EBCA77u;
+  for (auto& bindings : edit)
+    for (const Binding& b : bindings) result = (result ^ Raw(b)) * 0x9E3779B1u;
   return result;
 }
 
@@ -264,11 +313,13 @@ bool Install(const std::string& path) {
   BuildRows();
   uintptr_t base = game::Base();
   bool ok = hook::Call(base + game::kControlInitCall, base + game::kControlInit, reinterpret_cast<void*>(OnInit));
+  ok &= hook::Call(base + game::kInputPollCall, base + game::kInputPoll, reinterpret_cast<void*>(OnInput));
   ok &= hook::Call(base + game::kKeyboardPollCall, base + game::kKeyboardPoll, reinterpret_cast<void*>(OnPoll));
   ok &= hook::Call(base + game::kBindingCaptureCall, base + game::kBindingCapture, reinterpret_cast<void*>(OnCapture));
   for (uintptr_t site : game::kBindingNameCalls)
     ok &= hook::Call(base + site, base + game::kBindingName, reinterpret_cast<void*>(OnName));
-  ok &= hook::Call(base + game::kMappingDefaultsCall, base + game::kMappingDefaults, reinterpret_cast<void*>(OnDefaults));
+  ok &= hook::Call(base + game::kMappingDefaultsCall, base + game::kMappingDefaults,
+                   reinterpret_cast<void*>(OnDefaults));
   for (uintptr_t site : game::kMappingLoadCalls)
     ok &= hook::Call(base + site, base + game::kMappingLoad, reinterpret_cast<void*>(OnLoad));
   ok &= hook::Call(base + game::kMappingApplyCall, base + game::kMappingApply, reinterpret_cast<void*>(OnApply));
@@ -279,9 +330,9 @@ bool Install(const std::string& path) {
   return ok;
 }
 
-bool Down(int slot, const uint8_t* device) {
+bool Down(Action action, int slot, const uint8_t* device) {
   if (!ValidSlot(slot)) return false;
-  const Binding& b = live[slot];
+  const Binding& b = live[action][slot];
   uintptr_t devices = game::At<uintptr_t>(game::kDeviceManager);
   uintptr_t manager = game::At<uintptr_t>(game::kInputManager);
   if (!b.kind || !devices || !manager) return false;
@@ -309,16 +360,24 @@ bool Down(int slot, const uint8_t* device) {
   return false;
 }
 
-int Key(int slot) {
-  if (!IsKeyboard(slot) || live[slot].kind != 7) return 0;
-  UINT code = live[slot].code;
+int Key(Action action, int slot) {
+  if (!IsKeyboard(slot) || live[action][slot].kind != 7) return 0;
+  UINT code = live[action][slot].code;
   if (code & 0x80) code = 0xE000 | (code & 0x7F);  // Marks an extended key.
   return static_cast<int>(MapVirtualKeyA(code, MAPVK_VSC_TO_VK_EX));
 }
 
-int Button(int slot) {
-  const Binding& b = ValidSlot(slot) ? live[slot] : kDefaultButton;
+int Button(Action action, int slot) {
+  const Binding& b = ValidSlot(slot) ? live[action][slot] : kDefaultButtons[action];
   return b.kind == 1 ? b.code : -1;
+}
+
+Buttons Read(int slot) { return ValidSlot(slot) ? polled[slot] : Buttons{}; }
+
+void Freeze(uint32_t slots) {
+  for (int slot = 0; slot < kSlots; ++slot)
+    if (slots & ~frozen & 1u << slot) kept[slot] = polled[slot].held & game::kPolledKept;
+  frozen = slots;
 }
 
 }  // namespace keybinds
